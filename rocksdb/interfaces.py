@@ -1,10 +1,8 @@
-from abc import ABCMeta
+from abc import ABC
 from abc import abstractmethod
 
 
-class Comparator:
-    __metaclass__ = ABCMeta
-
+class Comparator(ABC):
     @abstractmethod
     def compare(self, a, b):
         pass
@@ -14,9 +12,7 @@ class Comparator:
         pass
 
 
-class AssociativeMergeOperator:
-    __metaclass__ = ABCMeta
-
+class AssociativeMergeOperator(ABC):
     @abstractmethod
     def merge(self, key, existing_value, value):
         pass
@@ -26,9 +22,7 @@ class AssociativeMergeOperator:
         pass
 
 
-class MergeOperator:
-    __metaclass__ = ABCMeta
-
+class MergeOperator(ABC):
     @abstractmethod
     def full_merge(self, key, existing_value, operand_list):
         pass
@@ -42,9 +36,7 @@ class MergeOperator:
         pass
 
 
-class SliceTransform:
-    __metaclass__ = ABCMeta
-
+class SliceTransform(ABC):
     @abstractmethod
     def name(self):
         pass

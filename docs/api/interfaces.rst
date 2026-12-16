@@ -1,6 +1,11 @@
 Interfaces
 **********
 
+The classes in ``rocksdb.interfaces`` are abstract base classes: subclass one
+and implement every method documented for it. RocksDB calls these methods back
+from its own threads, so a subclass that leaves one out is refused with a
+``TypeError`` as soon as it is instantiated.
+
 Comparator
 ==========
 

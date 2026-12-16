@@ -19,6 +19,17 @@ Backwards-incompatible changes
   ignored since RocksDB 10.5 (SST file sizes are always checked, in parallel,
   when the DB is opened). Code that still sets it now gets an
   ``AttributeError`` and should simply drop the assignment.
+* **The classes in** ``rocksdb.interfaces`` **now enforce their methods.** They
+  were declared abstract with a Python 2 spelling that Python 3 ignores, so a
+  subclass missing a required method was accepted and failed only once RocksDB
+  called it (a comparator without ``compare`` made the first ``put`` fail with
+  ``RuntimeError: an integer is required``). Instantiating such a subclass now
+  raises a ``TypeError`` naming the missing method. Required are ``compare``
+  and ``name`` for a :py:class:`~rocksdb.interfaces.Comparator`; ``merge`` and
+  ``name`` for an :py:class:`~rocksdb.interfaces.AssociativeMergeOperator`;
+  ``full_merge``, ``partial_merge`` and ``name`` for a
+  :py:class:`~rocksdb.interfaces.MergeOperator`; ``name``, ``transform`` and
+  ``in_domain`` for a :py:class:`~rocksdb.interfaces.SliceTransform`.
 
 Other changes
 ~~~~~~~~~~~~~
