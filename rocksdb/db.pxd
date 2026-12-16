@@ -176,7 +176,6 @@ cdef extern from "rocksdb/db.h" namespace "rocksdb":
                   # SequenceNumber seq_number,
                   # unique_ptr[TransactionLogIterator]*)
 
-        Status DeleteFile(string) except+ nogil
         void GetLiveFilesMetaData(vector[LiveFileMetaData]*) except+ nogil
         void GetColumnFamilyMetaData(ColumnFamilyHandle*, ColumnFamilyMetaData*) except+ nogil
         ColumnFamilyHandle* DefaultColumnFamily()

@@ -68,7 +68,6 @@ cdef extern from "rocksdb/table_properties.h" namespace "rocksdb":
         string compression_options
         UserCollectedProperties user_collected_properties
         UserCollectedProperties readable_properties
-        map[string, uint64_t] properties_offsets
         string ToString(const string&,
                         const string&)
         void Add(const TableProperties&)

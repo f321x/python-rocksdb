@@ -1,7 +1,4 @@
-from libc.stdint cimport uint64_t, uint32_t
-from .slice_ cimport Slice
-from libcpp.string cimport string
-from libcpp cimport bool as cpp_bool
+from libc.stdint cimport uint64_t
 
 cdef extern from "rocksdb/types.h" namespace "rocksdb":
     ctypedef uint64_t SequenceNumber
@@ -14,15 +11,3 @@ cdef extern from "rocksdb/types.h" namespace "rocksdb":
         kEntryRangeDeletion
         kEntryBlobIndex
         kEntryOther
-
-    cdef cppclass FullKey:
-        Slice user_key
-        SequenceNumber sequence
-        EntryType type
-
-        FullKey() except+
-        FullKey(const Slice&, const SequenceNumber&, EntryType) except+
-        string DebugString(cpp_bool hex) except+ nogil
-        void clear() except+ nogil
-
-    cpp_bool ParseFullKey(const Slice&, FullKey*)

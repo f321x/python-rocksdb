@@ -6,10 +6,6 @@ from libc.stdint cimport uint32_t
 from .slice_ cimport Slice
 
 cdef extern from "rocksdb/compaction_filter.h" namespace "rocksdb":
-    cdef cppclass CompactionFilterContext:
-        cpp_bool is_full_compaction
-        cpp_bool is_manual_compaction
-
     cdef enum ValueType "rocksdb::CompactionFilter::ValueType":
         ValueType_kValue "rocksdb::CompactionFilter::ValueType::kValue"
         ValueType_kMergeOperand "rocksdb::CompactionFilter::ValueType::kMergeOperand"

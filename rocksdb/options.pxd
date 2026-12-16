@@ -19,17 +19,10 @@ from . cimport advanced_options
 from .advanced_options cimport CompressionOptions
 from .advanced_options cimport AdvancedColumnFamilyOptions
 from .env cimport Env
-from .types cimport SequenceNumber
 from .compaction_filter cimport CompactionFilter, CompactionFilterFactory
 from .concurrent_task_limiter cimport ConcurrentTaskLimiter
 
 cdef extern from "rocksdb/options.h" namespace "rocksdb":
-    ctypedef enum CpuPriority:
-        kIdle
-        kLow
-        kNormal
-        kHigh
-
     ctypedef enum CompressionType:
         kNoCompression
         kSnappyCompression
@@ -69,7 +62,7 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         ColumnFamilyOptions(const Options& options)
         void Dump(Logger*)
 
-    cpdef enum WALRecoveryMode:
+    cdef enum class WALRecoveryMode:
         kTolerateCorruptedTailRecords
         kAbsoluteConsistency
         kPointInTimeRecovery
@@ -199,7 +192,6 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         cpp_bool background_purge_on_iterator_cleanup
         cpp_bool ignore_range_deletions
         # TODO std::function<bool(const TableProperties&)> table_filter
-        SequenceNumber iter_start_seqnum
         const Slice* timestamp
         const Slice* iter_start_ts
         # TODO std::chrono::microseconds deadline
@@ -214,7 +206,6 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         cpp_bool no_slowdown
         cpp_bool low_pri
         cpp_bool memtable_insert_hint_per_batch
-        const Slice* timestamp
         WriteOptions() except+ nogil
 
     cdef cppclass FlushOptions:
@@ -268,6 +259,6 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         cpp_bool move_files
 
     cdef cppclass SizeApproximationOptions:
-        cpp_bool include_memtabtles
+        cpp_bool include_memtables
         cpp_bool include_files
         double files_size_error_margin
