@@ -12,7 +12,7 @@
 # its own atomics and locks and most of its internal synchronisation is clean.
 # Add NARROWLY-scoped entries here only for confirmed-benign reports, and write
 # a one-line justification above each. This file is expected to need tuning as
-# the leg is exercised for the first time (see the design doc's Risks section).
+# the leg meets new RocksDB and CPython versions: both have known benign races.
 
 # RocksDB intentionally races on some statistics/perf counters (approximate
 # metrics, not correctness-bearing). Uncomment and scope precisely if a benign

@@ -1,13 +1,13 @@
 """Concurrency / free-threading stress tests.
 
-These exercise the data races that the free-threading work addresses (see
-``docs/superpowers/specs/2026-06-26-free-threading-compatibility-design.md``):
+These exercise the data races the binding guards against on a free-threaded
+interpreter (``docs/thread_safety.rst`` documents the contract):
 
-  * B1 — concurrent ``create_column_family`` / ``drop_column_family``
-  * B2 — concurrent ``close()`` (and GC-driven ``__dealloc__``)
-  * B3 — one ``Options`` handed to several ``DB()`` constructors at once
-  * B6 — snapshot teardown racing ``close()``
-  * B7 — concurrent ``_ColumnFamilyHandle.weakref`` lazy-cache access
+  * concurrent ``create_column_family`` / ``drop_column_family``
+  * concurrent ``close()`` (and GC-driven ``__dealloc__``)
+  * one ``Options`` handed to several ``DB()`` constructors at once
+  * snapshot teardown racing ``close()``
+  * concurrent ``_ColumnFamilyHandle.weakref`` lazy-cache access
 
 They are written to stay inside the documented thread-safety contract (a DB is
 not closed while other threads still operate on it), so they are deterministic
@@ -68,7 +68,7 @@ def _open(tmp_path, name="db"):
 
 
 # --------------------------------------------------------------------------- #
-# B3: one mutable Options must not back two DBs                                #
+# One mutable Options must not back two DBs                                   #
 # --------------------------------------------------------------------------- #
 def test_shared_options_claimed_by_exactly_one_db(tmp_path):
     opts = rocksdb.Options(create_if_missing=True)
@@ -93,7 +93,7 @@ def test_shared_options_claimed_by_exactly_one_db(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# B1: concurrent column-family create/drop keeps the parallel lists in sync   #
+# Concurrent column-family create/drop keeps the parallel lists in sync       #
 # --------------------------------------------------------------------------- #
 def test_concurrent_create_drop_column_family(tmp_path):
     db = _open(tmp_path)
@@ -138,7 +138,7 @@ def test_concurrent_create_same_name_single_winner(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# B2: concurrent close() is idempotent (no double Close / double-free)         #
+# Concurrent close() is idempotent (no double Close / double-free)            #
 # --------------------------------------------------------------------------- #
 def test_concurrent_close_is_idempotent(tmp_path):
     # Open with several column families so close() has multiple C++ handles to
@@ -179,7 +179,7 @@ def test_close_after_gc_dealloc(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# Lock-free data path stays correct under concurrent use                       #
+# Lock-free data path stays correct under concurrent use                      #
 # --------------------------------------------------------------------------- #
 def test_concurrent_reads_and_writes(tmp_path):
     db = _open(tmp_path)
@@ -198,7 +198,7 @@ def test_concurrent_reads_and_writes(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# B6: snapshot/iterator churn racing each other (within the close contract)    #
+# Snapshot/iterator churn racing each other (within the close contract)       #
 # --------------------------------------------------------------------------- #
 def test_snapshot_and_iterator_churn(tmp_path):
     db = _open(tmp_path)
@@ -223,7 +223,7 @@ def test_snapshot_and_iterator_churn(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# B7: the CF-handle weakref lazy cache must not diverge across threads         #
+# The CF-handle weakref lazy cache must not diverge across threads            #
 # --------------------------------------------------------------------------- #
 def test_weakref_cache_hash_eq_consistency(tmp_path):
     db = _open(tmp_path)
@@ -254,7 +254,7 @@ def test_weakref_cache_hash_eq_consistency(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# Trampolines: a custom comparator + merge operator under concurrent writes    #
+# Trampolines: a custom comparator + merge operator under concurrent writes   #
 # --------------------------------------------------------------------------- #
 class _ReverseComparator(rocksdb.interfaces.Comparator):
     def compare(self, a, b):
@@ -339,7 +339,7 @@ def test_close_drains_background_callbacks_without_deadlock(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# The FT leg must actually run without the GIL                                 #
+# The FT leg must actually run without the GIL                                #
 # --------------------------------------------------------------------------- #
 def test_freethreading_does_not_reenable_gil():
     if not _is_freethreaded_build():
