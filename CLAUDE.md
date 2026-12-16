@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Cython bindings for the RocksDB C++ library. Published to PyPI as **`rocksdb-ng`**
 but imported as `rocksdb` (the plain `rocksdb` PyPI name belongs to the upstream
-project this is forked from). Supports RocksDB **8.x–11.x** and Python **3.11–3.14**.
+project this is forked from). Supports RocksDB **8.x–11.x** and Python **3.11–3.15**.
 This is a fork consolidating the abandoned `pyrocksdb` / `python-rocksdb` forks.
 
 ## Prerequisites
@@ -35,6 +35,12 @@ supported-versions lines in `docs/index.rst` / `docs/installation.rst`, and the
 changelog. RocksDB also removes public API in *minor* releases, so compile the
 binding against the oldest and the newest release of the series.
 
+Adding a Python version touches: the classifiers in `setup.cfg`, `envlist` in
+`tox.ini`, `py_ver` in `build.yml` and the tested-versions line in
+`docs/index.rst`. `build.yml` runs a single free-threaded `t` leg, on the newest
+Python: move it to the new version (`docs/thread_safety.rst` names it) instead
+of adding another.
+
 ## Common commands
 
 ```bash
@@ -52,7 +58,7 @@ pytest --pyargs rocksdb
 pytest --pyargs rocksdb.tests.test_db
 pytest --pyargs rocksdb.tests.test_db -k test_put_get
 
-# Full matrix via tox (py311–py314, plus a docs env):
+# Full matrix via tox (py311–py315, plus a docs env):
 tox -e py312
 tox -e docs
 
@@ -135,7 +141,7 @@ Three layers cooperate:
 ## CI workflows (`.github/workflows/`)
 
 - `build.yml` — builds RocksDB 8.9, 9.10, 10.10 & 11.14 from source (cached),
-  then builds & tests the binding across Python 3.11–3.14 and free-threaded 3.14t.
+  then builds & tests the binding across Python 3.11–3.15 and free-threaded 3.15t.
 - `freethreading.yml` — runs the concurrency suite under ThreadSanitizer, on a
   TSan-built free-threaded CPython and a TSan-built RocksDB (the newest version
   in `build.yml`).

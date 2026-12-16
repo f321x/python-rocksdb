@@ -4,12 +4,16 @@ Changelog
 Version 2.5 (unreleased)
 ------------------------
 
-RocksDB 11 release: the supported and tested RocksDB range is now 8.x–11.x.
+RocksDB 11 and Python 3.15 release: the supported and tested ranges are now
+RocksDB 8.x–11.x and CPython 3.11–3.15.
 
 * **RocksDB 11.x is supported** (tested on 11.0 and 11.14). RocksDB 11 removed
   the ``DB::Open()`` overloads the binding used; the DB is now opened through
   whichever overload the RocksDB being compiled against provides, so one source
   tree builds against the whole range.
+* **Python 3.15 is supported**, including the free-threaded ``3.15t`` build.
+  No source change was needed. CI now tests 3.15, and its free-threaded leg
+  moved from 3.14t to 3.15t; the ThreadSanitizer run stays on 3.14t.
 
 Backwards-incompatible changes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

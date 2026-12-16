@@ -63,9 +63,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        # '3.14t' is the free-threaded build (setup-python supports the 't'
-        # variants; 3.14t is reached via allow-prereleases).
-        py_ver: ['3.11', '3.12', '3.13', '3.14', '3.14t']
+        # '3.15t' is the free-threaded build (setup-python supports the 't'
+        # variants).
+        py_ver: ['3.11', '3.12', '3.13', '3.14', '3.15', '3.15t']
         rocksdb_ver: ['v11.14.0', 'v10.10.1', 'v9.10.0', 'v8.9.1']
 
     steps:

@@ -76,12 +76,12 @@ exists to provide. Keep them stateless, or guard any shared state yourself.
 Using a free-threaded build
 ---------------------------
 
-Install a free-threaded interpreter (e.g. ``python3.14t``) and run with the GIL
+Install a free-threaded interpreter (e.g. ``python3.15t``) and run with the GIL
 disabled::
 
-    PYTHON_GIL=0 python3.14t -c "import rocksdb, sys; print(sys._is_gil_enabled())"
+    PYTHON_GIL=0 python3.15t -c "import rocksdb, sys; print(sys._is_gil_enabled())"
 
 That prints ``False``: importing ``rocksdb`` leaves the GIL disabled. The
-project's CI exercises this on the ``3.14t`` build and additionally runs the
+project's CI exercises this on the ``3.15t`` build and additionally runs the
 concurrency suite under ThreadSanitizer (a ThreadSanitizer-instrumented
 interpreter and RocksDB) to catch data races.
