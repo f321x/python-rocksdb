@@ -52,7 +52,7 @@ namespace py_rocks {
                 Py_XINCREF((PyObject*)this->compare_context);
             }
 
-            virtual ~ComparatorWrapper() {
+            ~ComparatorWrapper() override {
                 pyrocks_decref_context(this->compare_context);
             }
 
@@ -62,7 +62,7 @@ namespace py_rocks {
             ComparatorWrapper(const ComparatorWrapper&) = delete;
             ComparatorWrapper& operator=(const ComparatorWrapper&) = delete;
 
-            virtual int Compare(const Slice& a, const Slice& b) const {
+            int Compare(const Slice& a, const Slice& b) const override {
                 string error_msg;
                 int val;
 
@@ -79,12 +79,12 @@ namespace py_rocks {
                 return val;
             }
 
-            virtual const char* Name() const {
+            const char* Name() const override {
                 return this->name.c_str();
             }
 
-            virtual void FindShortestSeparator(string*, const Slice&) const {}
-            virtual void FindShortSuccessor(string*) const {}
+            void FindShortestSeparator(string*, const Slice&) const override {}
+            void FindShortSuccessor(string*) const override {}
 
             void set_info_log(std::shared_ptr<Logger> info_log) {
                 this->info_log = info_log;

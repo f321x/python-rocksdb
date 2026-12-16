@@ -162,7 +162,6 @@ cdef extern from "rocksdb/db.h" namespace "rocksdb":
             ColumnFamilyHandle*) except+ nogil
 
         int NumberLevels(ColumnFamilyHandle*) except+ nogil
-        int MaxMemCompactionLevel(ColumnFamilyHandle*) except+ nogil
         int Level0StopWriteTrigger(ColumnFamilyHandle*) except+ nogil
         const string& GetName() except+ nogil
         options.Options GetOptions(ColumnFamilyHandle*) except+ nogil
@@ -183,32 +182,6 @@ cdef extern from "rocksdb/db.h" namespace "rocksdb":
         ColumnFamilyHandle* DefaultColumnFamily()
 
 
-    cdef Status DB_Open "rocksdb::DB::Open"(
-        const options.Options&,
-        const string&,
-        DB**) except+ nogil
-
-    cdef Status DB_Open_ColumnFamilies "rocksdb::DB::Open"(
-        const options.Options&,
-        const string&,
-        const vector[ColumnFamilyDescriptor]&,
-        vector[ColumnFamilyHandle*]*,
-        DB**) except+ nogil
-
-    cdef Status DB_OpenForReadOnly "rocksdb::DB::OpenForReadOnly"(
-        const options.Options&,
-        const string&,
-        DB**,
-        cpp_bool) except+ nogil
-
-    cdef Status DB_OpenForReadOnly_ColumnFamilies "rocksdb::DB::OpenForReadOnly"(
-        const options.Options&,
-        const string&,
-        const vector[ColumnFamilyDescriptor]&,
-        vector[ColumnFamilyHandle*]*,
-        DB**,
-        cpp_bool) except+ nogil
-
     cdef Status RepairDB(const string& dbname, const options.Options&)
 
     cdef Status ListColumnFamilies "rocksdb::DB::ListColumnFamilies" (
@@ -227,6 +200,23 @@ cdef extern from "rocksdb/db.h" namespace "rocksdb":
             const options.ColumnFamilyOptions&) except+ nogil
         string name
         options.ColumnFamilyOptions options
+
+# DB::Open() itself is not declared above: its signature differs across the
+# supported RocksDB range, which cpp/db_open.hpp papers over.
+cdef extern from "cpp/db_open.hpp" namespace "py_rocks":
+    cdef Status OpenDB(
+        const options.DBOptions&,
+        const string&,
+        const vector[ColumnFamilyDescriptor]&,
+        vector[ColumnFamilyHandle*]*,
+        DB**) except+ nogil
+
+    cdef Status OpenDBForReadOnly(
+        const options.DBOptions&,
+        const string&,
+        const vector[ColumnFamilyDescriptor]&,
+        vector[ColumnFamilyHandle*]*,
+        DB**) except+ nogil
 
 cdef extern from "rocksdb/convenience.h" namespace "rocksdb":
     void CancelAllBackgroundWork(DB*, cpp_bool) except+ nogil

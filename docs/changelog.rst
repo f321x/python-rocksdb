@@ -1,6 +1,38 @@
 Changelog
 *********
 
+Version 2.5 (unreleased)
+------------------------
+
+RocksDB 11 release: the supported and tested RocksDB range is now 8.x–11.x.
+
+* **RocksDB 11.x is supported** (tested on 11.0 and 11.14). RocksDB 11 removed
+  the ``DB::Open()`` overloads the binding used; the DB is now opened through
+  whichever overload the RocksDB being compiled against provides, so one source
+  tree builds against the whole range.
+
+Backwards-incompatible changes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* ``rocksdb.Options.skip_checking_sst_file_sizes_on_db_open`` **was removed**,
+  on every RocksDB version. RocksDB 11 deleted the option, and it had been
+  ignored since RocksDB 10.5 (SST file sizes are always checked, in parallel,
+  when the DB is opened). Code that still sets it now gets an
+  ``AttributeError`` and should simply drop the assignment.
+
+Other changes
+~~~~~~~~~~~~~
+
+* ``in_range`` is no longer part of
+  :py:class:`rocksdb.interfaces.SliceTransform`. RocksDB never called it and
+  RocksDB 11 removed its C++ counterpart. Prefix extractors that still define
+  ``in_range`` keep working; the method is just unused.
+* Not a change in the binding, but visible through it: **RocksDB 11.5 changed
+  its default compression from Snappy to LZ4.** With RocksDB 11.5 or newer,
+  :py:attr:`rocksdb.ColumnFamilyOptions.compression` therefore defaults to
+  ``lz4_compression`` and newly written SST files of column families that do
+  not set it explicitly are LZ4-compressed. Existing data stays readable.
+
 Version 2.4
 -----------
 

@@ -34,20 +34,20 @@ class RecordItemsHandler: public rocksdb::WriteBatch::Handler {
         /* Items is filled during iteration. */
         RecordItemsHandler(BatchItems* items): items(items) {}
 
-        virtual rocksdb::Status PutCF(
-          uint32_t column_family_id, const Slice& key, const Slice& value) {
+        rocksdb::Status PutCF(
+          uint32_t column_family_id, const Slice& key, const Slice& value) override {
             this->items->emplace_back(PutRecord, column_family_id, key, value);
             return rocksdb::Status::OK();
         }
 
-        virtual rocksdb::Status MergeCF(
-          uint32_t column_family_id, const Slice& key, const Slice& value) {
+        rocksdb::Status MergeCF(
+          uint32_t column_family_id, const Slice& key, const Slice& value) override {
             this->items->emplace_back(MergeRecord, column_family_id, key, value);
             return rocksdb::Status::OK();
         }
 
-        virtual rocksdb::Status DeleteCF(
-          uint32_t column_family_id, const Slice& key) {
+        rocksdb::Status DeleteCF(
+          uint32_t column_family_id, const Slice& key) override {
             this->items->emplace_back(DeleteRecord, column_family_id, key, rocksdb::Slice());
             return rocksdb::Status::OK();
         }

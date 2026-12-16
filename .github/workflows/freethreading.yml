@@ -19,7 +19,7 @@ env:
   # Bump CPYTHON_REF to a newer 3.14.x tag as fixes land; ROCKSDB_REF tracks the
   # newest version exercised by build.yml.
   CPYTHON_REF: 'v3.14.0'
-  ROCKSDB_REF: 'v10.10.1'
+  ROCKSDB_REF: 'v11.14.0'
   CPYTHON_PREFIX: /opt/cpython-tsan
   LIBROCKSDB_PATH: /opt/rocksdb-tsan
 

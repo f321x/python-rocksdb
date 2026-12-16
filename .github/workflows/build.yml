@@ -24,7 +24,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest]
-        rocksdb_ver: ['v10.10.1', 'v9.10.0', 'v8.9.1']
+        rocksdb_ver: ['v11.14.0', 'v10.10.1', 'v9.10.0', 'v8.9.1']
 
     steps:
       - uses: actions/cache@v5
@@ -41,7 +41,8 @@ jobs:
 
       - name: 'Clone & build RocksDB ${{ matrix.rocksdb_ver }}'
         if: steps.cache-librocksdb.outputs.cache-hit != 'true'
-        # RocksDB >= 7 requires a C++17 toolchain; ubuntu-latest's GCC is fine.
+        # RocksDB >= 7 requires a C++17 toolchain and >= 10.7 a C++20 one
+        # (GCC >= 11); ubuntu-latest's GCC is fine.
         run: >
           git clone https://github.com/facebook/rocksdb --depth 1
           --branch ${{ matrix.rocksdb_ver }} ${{ env.LIBROCKSDB_PATH }} &&
@@ -65,7 +66,7 @@ jobs:
         # '3.14t' is the free-threaded build (setup-python supports the 't'
         # variants; 3.14t is reached via allow-prereleases).
         py_ver: ['3.11', '3.12', '3.13', '3.14', '3.14t']
-        rocksdb_ver: ['v10.10.1', 'v9.10.0', 'v8.9.1']
+        rocksdb_ver: ['v11.14.0', 'v10.10.1', 'v9.10.0', 'v8.9.1']
 
     steps:
       - uses: actions/checkout@v6

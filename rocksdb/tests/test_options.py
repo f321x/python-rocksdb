@@ -125,9 +125,13 @@ class TestOptions(unittest.TestCase):
             opts.comparator,
             rocksdb.BytewiseComparator)
 
+        # RocksDB's own default: Snappy up to 11.4, LZ4 from 11.5 on, each
+        # falling back to the next (LZ4 -> Snappy -> none) when the codec was
+        # not compiled into librocksdb.
         self.assertIn(opts.compression,
                       (rocksdb.CompressionType.no_compression,
-                      rocksdb.CompressionType.snappy_compression))
+                       rocksdb.CompressionType.snappy_compression,
+                       rocksdb.CompressionType.lz4_compression))
 
         opts.compression = rocksdb.CompressionType.zstd_compression
         self.assertEqual(rocksdb.CompressionType.zstd_compression, opts.compression)
@@ -257,7 +261,6 @@ class TestOptions(unittest.TestCase):
                 ('write_thread_max_yield_usec', 100, 200),
                 ('write_thread_slow_yield_usec', 3, 2000),
                 ('skip_stats_update_on_db_open', False, True),
-                ('skip_checking_sst_file_sizes_on_db_open', False, True),
                 ('allow_2pc', False, True),
                 ('dump_malloc_stats', False, True),
                 ('avoid_flush_during_recovery', False, True),

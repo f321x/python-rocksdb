@@ -59,7 +59,6 @@ cdef extern from "rocksdb/advanced_options.h" namespace "rocksdb":
     cdef cppclass AdvancedColumnFamilyOptions:
         int max_write_buffer_number
         int min_write_buffer_number_to_merge
-        int max_write_buffer_number_to_maintain
         int64_t max_write_buffer_size_to_maintain
         cpp_bool inplace_update_support
         size_t inplace_update_num_locks

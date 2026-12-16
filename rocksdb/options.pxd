@@ -60,8 +60,6 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         int level0_file_num_compaction_trigger
         shared_ptr[SliceTransform] prefix_extractor
         uint64_t max_bytes_for_level_base
-        # Deprecated but kept here since it is in the header.
-        uint64_t snap_refresh_nanos
         cpp_bool disable_auto_compactions
         shared_ptr[TableFactory] table_factory
 
@@ -152,7 +150,6 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         uint64_t write_thread_max_yield_usec
         uint64_t write_thread_slow_yield_usec
         cpp_bool skip_stats_update_on_db_open
-        cpp_bool skip_checking_sst_file_sizes_on_db_open
         WALRecoveryMode wal_recovery_mode
         cpp_bool allow_2pc
         shared_ptr[Cache] row_cache
@@ -195,7 +192,6 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         cpp_bool verify_checksums
         cpp_bool fill_cache
         cpp_bool tailing
-        cpp_bool managed
         cpp_bool total_order_seek
         cpp_bool auto_prefix_mode
         cpp_bool prefix_same_as_start
@@ -254,7 +250,6 @@ cdef extern from "rocksdb/options.h" namespace "rocksdb":
         cpp_bool allow_global_seqno
         cpp_bool allow_blocking_flush
         cpp_bool ingest_behind
-        cpp_bool write_global_seqno
         cpp_bool verify_checksums_before_ingest
         size_t verify_checksums_readahead_size
         cpp_bool verify_file_checksum

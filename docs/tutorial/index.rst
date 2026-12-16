@@ -250,9 +250,6 @@ So always the first 5 bytes are used as the prefix ::
         def in_domain(self, src):
             return len(src) >= 5
 
-        def in_range(self, dst):
-            return len(dst) == 5
-
     opts = rocksdb.Options()
     opts.create_if_missing=True
     opts.prefix_extractor = StaticPrefix()
@@ -347,10 +344,6 @@ In this example all keys have a static prefix of len 5. ::
 
         def in_domain(self, src):
             return len(src) >= 5
-
-        def in_range(self, dst):
-            return len(dst) == 5
-
 
     opts = rocksdb.Options()
     opts.prefix_extractor = StaticPrefix()

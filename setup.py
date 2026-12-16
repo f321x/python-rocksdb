@@ -14,11 +14,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Supported RocksDB C++ API range. Below MIN_ROCKSDB the headers lack APIs this
 # binding needs (e.g. <rocksdb/utilities/backup_engine.h>, added in 7.0) and the
 # build explodes mid-compile with an opaque error; at or above it the binding is
-# tested through the 10.x series. A newer-than-tested major is unverified and may
+# tested through the 11.x series. A newer-than-tested major is unverified and may
 # rely on changed C++ APIs, so it is refused rather than silently building an
 # untested module. Keep both bounds in sync with rocksdb/cpp/version_check.hpp.
 MIN_ROCKSDB = (8, 0, 0)
-MAX_TESTED_ROCKSDB_MAJOR = 10
+MAX_TESTED_ROCKSDB_MAJOR = 11
 
 
 def parse_rocksdb_version(text):
@@ -109,9 +109,10 @@ def enforce_rocksdb_version(version):
 
 def main():
     extra_compile_args = [
-        # RocksDB 10.x headers use C++20 features (defaulted `operator==`, `using
-        # enum`), so the binding must be compiled as C++20. C++20 also compiles the
-        # 8.x/9.x headers fine, so this is safe across the supported RocksDB range.
+        # RocksDB headers use C++20 features from 10.x on (defaulted `operator==`,
+        # `using enum`), so the binding must be compiled as C++20. C++20 also
+        # compiles the 8.x/9.x headers fine, so this is safe across the supported
+        # RocksDB range.
         '-std=c++20',
         '-O3',
         '-Wall',

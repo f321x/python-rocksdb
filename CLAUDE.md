@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Cython bindings for the RocksDB C++ library. Published to PyPI as **`rocksdb-ng`**
 but imported as `rocksdb` (the plain `rocksdb` PyPI name belongs to the upstream
-project this is forked from). Supports RocksDB **8.x–10.x** and Python **3.11–3.14**.
+project this is forked from). Supports RocksDB **8.x–11.x** and Python **3.11–3.14**.
 This is a fork consolidating the abandoned `pyrocksdb` / `python-rocksdb` forks.
 
 ## Prerequisites
@@ -19,7 +19,7 @@ compiler's default search paths. Only `-lrocksdb` is linked — a shared
 a *static* `librocksdb.a`, you must re-add those codecs in `setup.py`.
 
 `setup.py` enforces the supported RocksDB range (`MIN_ROCKSDB` /
-`MAX_TESTED_ROCKSDB_MAJOR`, currently 8.0–10.x): it detects the version via
+`MAX_TESTED_ROCKSDB_MAJOR`, currently 8.0–11.x): it detects the version via
 `pkg-config` / `<rocksdb/version.h>` and aborts early with a clear message on
 anything outside the range — both anything older (below the floor, headers like
 `<rocksdb/utilities/backup_engine.h>` are missing and the build would otherwise
@@ -28,6 +28,12 @@ rely on changed APIs). The force-included `rocksdb/cpp/version_check.hpp` is a
 compile-time backstop for when the version can't be detected before compiling
 (RocksDB on the default search path); keep its bounds in sync with `MIN_ROCKSDB` /
 `MAX_TESTED_ROCKSDB_MAJOR`.
+
+Raising the range to a new RocksDB major touches, besides those two bounds: the
+`rocksdb_ver` matrices in `build.yml`, `ROCKSDB_REF` in `freethreading.yml`, the
+supported-versions lines in `docs/index.rst` / `docs/installation.rst`, and the
+changelog. RocksDB also removes public API in *minor* releases, so compile the
+binding against the oldest and the newest release of the series.
 
 ## Common commands
 
@@ -89,7 +95,12 @@ Three layers cooperate:
    comparator/merge-operator works: the `.pyx` constructs the wrapper with a C
    function pointer + a `void*` context (the Python object), and the wrapper
    invokes it from inside RocksDB. These are pulled in via
-   `cdef extern from "cpp/...hpp" namespace "py_rocks"`.
+   `cdef extern from "cpp/...hpp" namespace "py_rocks"`. Every method that
+   overrides a RocksDB virtual is marked `override`, so an upstream removal or
+   signature change fails the build instead of silently leaving dead code.
+   `db_open.hpp` is the one version-compatibility shim: `DB::Open()` takes a
+   `DB**` up to RocksDB 9.10, either form in 9.11–10.x and only a
+   `std::unique_ptr<DB>*` from 11.0, so the `.pyx` opens the DB through it.
 
 3. **`.pyx` glue** — converts between Python `bytes` and RocksDB `Slice`/
    `std::string` (`bytes_to_string`, `bytes_to_slice`, `slice_to_bytes`, …),
@@ -105,8 +116,8 @@ Three layers cooperate:
 
 ## Critical constraints
 
-- **Compiles as C++20** (`-std=c++20` in `setup.py`) — required by RocksDB 10.x
-  headers (defaulted `operator==`, `using enum`).
+- **Compiles as C++20** (`-std=c++20` in `setup.py`) — required by the RocksDB
+  headers from 10.x on (defaulted `operator==`, `using enum`).
 
 - **Requires Cython `>=3.2.5,<4`** (`pyproject.toml` build-system requires). The
   old constraint to *also* stay compilable under Debian trixie's system Cython
@@ -123,8 +134,11 @@ Three layers cooperate:
 
 ## CI workflows (`.github/workflows/`)
 
-- `build.yml` — builds RocksDB 9.10 & 10.10 from source (cached), then builds &
-  tests the binding across Python 3.11–3.14.
+- `build.yml` — builds RocksDB 8.9, 9.10, 10.10 & 11.14 from source (cached),
+  then builds & tests the binding across Python 3.11–3.14 and free-threaded 3.14t.
+- `freethreading.yml` — runs the concurrency suite under ThreadSanitizer, on a
+  TSan-built free-threaded CPython and a TSan-built RocksDB (the newest version
+  in `build.yml`).
 - `debian.yml` — builds & tests against Debian trixie's distro-packaged
   `librocksdb-dev` (the `apt install librocksdb-dev` + `pip install` path), using
   a modern isolated Cython from PyPI.

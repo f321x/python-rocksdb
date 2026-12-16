@@ -640,9 +640,6 @@ class StaticPrefix(rocksdb.interfaces.SliceTransform):
     def in_domain(self, src):
         return len(src) >= 5
 
-    def in_range(self, dst):
-        return len(dst) == 5
-
 class TestPrefixExtractor(TestHelper):
     def setUp(self):
         TestHelper.setUp(self)

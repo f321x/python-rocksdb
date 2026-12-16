@@ -18,9 +18,9 @@
 #include "rocksdb/version.h"
 
 #if !defined(ROCKSDB_MAJOR) || !defined(ROCKSDB_MINOR)
-#error "rocksdb-ng: <rocksdb/version.h> did not define ROCKSDB_MAJOR/ROCKSDB_MINOR; cannot verify the RocksDB version. Install a supported librocksdb-dev (8.x-10.x)."
+#error "rocksdb-ng: <rocksdb/version.h> did not define ROCKSDB_MAJOR/ROCKSDB_MINOR; cannot verify the RocksDB version. Install a supported librocksdb-dev (8.x-11.x)."
 #elif ROCKSDB_MAJOR < 8
-#error "rocksdb-ng requires RocksDB >= 8.0.0, but an older major version was found. Install librocksdb-dev 8.x-10.x, or point INCLUDE_PATH/LIBRARY_PATH at a supported RocksDB."
-#elif ROCKSDB_MAJOR > 10
-#error "rocksdb-ng supports RocksDB up to the 10.x series, but a newer major version was found. It is untested and may rely on changed C++ APIs, so the build is refused. Install librocksdb-dev 8.x-10.x, or point INCLUDE_PATH/LIBRARY_PATH at a supported RocksDB."
+#error "rocksdb-ng requires RocksDB >= 8.0.0, but an older major version was found. Install librocksdb-dev 8.x-11.x, or point INCLUDE_PATH/LIBRARY_PATH at a supported RocksDB."
+#elif ROCKSDB_MAJOR > 11
+#error "rocksdb-ng supports RocksDB up to the 11.x series, but a newer major version was found. It is untested and may rely on changed C++ APIs, so the build is refused. Install librocksdb-dev 8.x-11.x, or point INCLUDE_PATH/LIBRARY_PATH at a supported RocksDB."
 #endif

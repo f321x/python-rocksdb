@@ -430,8 +430,7 @@ cdef class PySliceTransform(object):
                     bytes_to_string(ob.name()),
                     <void*>ob,
                     slice_transform_callback,
-                    slice_in_domain_callback,
-                    slice_in_range_callback))
+                    slice_in_domain_callback))
 
     cdef object get_ob(self):
         return self.ob
@@ -481,18 +480,6 @@ cdef cpp_bool slice_in_domain_callback(
         logger.Log(log, "Error in slice transform callback: %s", <char*>tb)
         error_msg.assign(bytes_to_string(str(error).encode('utf-8')))
 
-cdef cpp_bool slice_in_range_callback(
-    void* ctx,
-    logger.Logger* log,
-    string& error_msg,
-    const Slice& src) noexcept with gil:
-
-    try:
-        return (<object>ctx).in_range(slice_to_bytes(src))
-    except BaseException as error:
-        tb = traceback.format_exc().encode('utf-8')
-        logger.Log(log, "Error in slice transform callback: %s", <char*>tb)
-        error_msg.assign(bytes_to_string(str(error).encode('utf-8')))
 ###########################################
 
 ## Here are the TableFactories
@@ -1717,12 +1704,6 @@ cdef class Options(ColumnFamilyOptions):
         def __set__(self, value):
             self.opts.skip_stats_update_on_db_open = value
 
-    property skip_checking_sst_file_sizes_on_db_open:
-        def __get__(self):
-            return self.opts.skip_checking_sst_file_sizes_on_db_open
-        def __set__(self, value):
-            self.opts.skip_checking_sst_file_sizes_on_db_open = value
-
     property allow_2pc:
         def __get__(self):
             return self.opts.allow_2pc
@@ -2120,16 +2101,15 @@ cdef class DB(object):
             db_path = path_to_string(db_name)
             if read_only:
                 with nogil:
-                    st = db.DB_OpenForReadOnly_ColumnFamilies(
+                    st = db.OpenDBForReadOnly(
                         deref(opts.opts),
                         db_path,
                         self.column_family_descriptors,
                         &self.column_family_handles,
-                        &self.wrapped_db,
-                        False)
+                        &self.wrapped_db)
             else:
                 with nogil:
-                    st = db.DB_Open_ColumnFamilies(
+                    st = db.OpenDB(
                         deref(opts.opts),
                         db_path,
                         self.column_family_descriptors,

@@ -56,7 +56,3 @@ class SliceTransform:
     @abstractmethod
     def in_domain(self, src):
         pass
-
-    @abstractmethod
-    def in_range(self, dst):
-        pass

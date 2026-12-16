@@ -48,7 +48,7 @@ namespace py_rocks {
                 Py_XINCREF((PyObject*)this->merge_context);
             }
 
-            virtual ~AssociativeMergeOperatorWrapper() {
+            ~AssociativeMergeOperatorWrapper() override {
                 pyrocks_decref_context(this->merge_context);
             }
 
@@ -56,12 +56,12 @@ namespace py_rocks {
             AssociativeMergeOperatorWrapper(const AssociativeMergeOperatorWrapper&) = delete;
             AssociativeMergeOperatorWrapper& operator=(const AssociativeMergeOperatorWrapper&) = delete;
 
-            virtual bool Merge(
+            bool Merge(
                 const Slice& key,
                 const Slice* existing_value,
                 const Slice& value,
                 std::string* new_value,
-                Logger* logger) const 
+                Logger* logger) const override
             {
                 return this->merge_callback(
                     this->merge_context,
@@ -72,7 +72,7 @@ namespace py_rocks {
                     logger);
             }
 
-            virtual const char* Name() const {
+            const char* Name() const override {
                 return this->name.c_str();
             }
 
@@ -118,7 +118,7 @@ namespace py_rocks {
                 Py_XINCREF((PyObject*)this->partial_merge_context);
             }
 
-            virtual ~MergeOperatorWrapper() {
+            ~MergeOperatorWrapper() override {
                 pyrocks_decref_context(this->full_merge_context);
                 pyrocks_decref_context(this->partial_merge_context);
             }
@@ -127,12 +127,12 @@ namespace py_rocks {
             MergeOperatorWrapper(const MergeOperatorWrapper&) = delete;
             MergeOperatorWrapper& operator=(const MergeOperatorWrapper&) = delete;
 
-            virtual bool FullMerge(
+            bool FullMerge(
                 const Slice& key,
                 const Slice* existing_value,
                 const deque<string>& operand_list,
                 string* new_value,
-                Logger* logger) const 
+                Logger* logger) const override
             {
                 return this->full_merge_callback(
                     this->full_merge_context,
@@ -143,12 +143,12 @@ namespace py_rocks {
                     logger);
             }
 
-            virtual bool PartialMerge (
+            bool PartialMerge(
                 const Slice& key,
                 const Slice& left_operand,
                 const Slice& right_operand,
                 string* new_value,
-                Logger* logger) const
+                Logger* logger) const override
             {
                 return this->partial_merge_callback(
                     this->partial_merge_context,
@@ -159,7 +159,7 @@ namespace py_rocks {
                     logger);
             }
             
-            virtual const char* Name() const {
+            const char* Name() const override {
                 return this->name.c_str();
             }
 

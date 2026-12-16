@@ -153,7 +153,9 @@ Options objects
         * For all others, we do not specify a compression level
 
         | *Type:* Member of :py:class:`rocksdb.CompressionType`
-        | *Default:* :py:attr:`rocksdb.CompressionType.snappy_compression`
+        | *Default:* RocksDB's own default, which depends on its version:
+          :py:attr:`rocksdb.CompressionType.snappy_compression` up to RocksDB
+          11.4, :py:attr:`rocksdb.CompressionType.lz4_compression` from 11.5 on
 
     .. py:attribute:: compaction_pri
 

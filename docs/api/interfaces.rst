@@ -197,14 +197,6 @@ SliceTransform
         :param bytes src: Full key to check.
         :rtype: ``bool``
 
-    .. py:method:: in_range(prefix)
-
-        Checks if prefix is a valid prefix
-
-        :param bytes prefix: Prefix to check.
-        :returns: ``True`` if ``prefix`` is a valid prefix.
-        :rtype: ``bool``
-
     .. py:method:: name()
 
         Return the name of this transformation.

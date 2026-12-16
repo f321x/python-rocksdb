@@ -41,28 +41,20 @@ namespace py_rocks {
                 string&,
                 const Slice&);
 
-            typedef bool (*in_range_func)(
-                void*,
-                Logger*,
-                string&,
-                const Slice&);
-
             SliceTransformWrapper(
                 string name,
                 void* ctx,
                 transform_func transform_callback,
-                in_domain_func in_domain_callback,
-                in_range_func in_range_callback):
+                in_domain_func in_domain_callback):
                     name(name),
                     ctx(ctx),
                     transform_callback(transform_callback),
-                    in_domain_callback(in_domain_callback),
-                    in_range_callback(in_range_callback)
+                    in_domain_callback(in_domain_callback)
             {
                 Py_XINCREF((PyObject*)this->ctx);
             }
 
-            virtual ~SliceTransformWrapper() {
+            ~SliceTransformWrapper() override {
                 pyrocks_decref_context(this->ctx);
             }
 
@@ -70,11 +62,11 @@ namespace py_rocks {
             SliceTransformWrapper(const SliceTransformWrapper&) = delete;
             SliceTransformWrapper& operator=(const SliceTransformWrapper&) = delete;
 
-            virtual const char* Name() const {
+            const char* Name() const override {
                 return this->name.c_str();
             }
 
-            virtual Slice Transform(const Slice& src) const {
+            Slice Transform(const Slice& src) const override {
                 string error_msg;
                 Slice val;
 
@@ -90,7 +82,7 @@ namespace py_rocks {
                 return val;
             }
 
-            virtual bool InDomain(const Slice& src) const {
+            bool InDomain(const Slice& src) const override {
                 string error_msg;
                 bool val;
 
@@ -99,22 +91,6 @@ namespace py_rocks {
                     this->info_log.get(),
                     error_msg,
                     src);
-
-                if (error_msg.size()) {
-                    throw std::runtime_error(error_msg.c_str());
-                }
-                return val;
-            }
-
-            virtual bool InRange(const Slice& dst) const {
-                string error_msg;
-                bool val;
-
-                val = this->in_range_callback(
-                    this->ctx,
-                    this->info_log.get(),
-                    error_msg,
-                    dst);
 
                 if (error_msg.size()) {
                     throw std::runtime_error(error_msg.c_str());
@@ -131,7 +107,6 @@ namespace py_rocks {
             void* ctx;
             transform_func transform_callback;
             in_domain_func in_domain_callback;
-            in_range_func in_range_callback;
             std::shared_ptr<Logger> info_log;
     };
 }

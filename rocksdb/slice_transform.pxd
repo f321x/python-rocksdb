@@ -26,18 +26,11 @@ ctypedef cpp_bool (*in_domain_func)(
     string&,
     const Slice&)
 
-ctypedef cpp_bool (*in_range_func)(
-    void*,
-    Logger*,
-    string&,
-    const Slice&)
-
 cdef extern from "cpp/slice_transform_wrapper.hpp" namespace "py_rocks":
     cdef cppclass SliceTransformWrapper:
         SliceTransformWrapper(
                 string name,
                 void*,
                 transform_func,
-                in_domain_func,
-                in_range_func) except+ nogil
+                in_domain_func) except+ nogil
         void set_info_log(shared_ptr[Logger]) except+ nogil
