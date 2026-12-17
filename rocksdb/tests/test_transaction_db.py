@@ -9,6 +9,7 @@ import struct
 import tempfile
 from rocksdb.merge_operators import UintAddOperator, StringAppendOperator
 
+from . import test_db
 from .test_db import TestHelper, TestDB
 
 class TestTransactionDB(TestDB):
@@ -64,3 +65,10 @@ class TestTransactionDB(TestDB):
         # opts is reusable: this must NOT raise "already used by another DB".
         db2 = rocksdb.DB(os.path.join(self.db_loc, "test3"), opts)
         db2.close()
+
+
+class TestTransactionDBCompactFiles(test_db.TestCompactFiles):
+    """Re-run the compact_files() tests with a TransactionDB, which passes
+    the call on to the DB below it."""
+
+    db_class = rocksdb.TransactionDB

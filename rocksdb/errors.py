@@ -21,3 +21,6 @@ class MergeInProgress(Error):
 
 class Incomplete(Error):
     pass
+
+class Aborted(Error):
+    pass

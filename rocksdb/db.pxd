@@ -123,6 +123,14 @@ cdef extern from "rocksdb/db.h" namespace "rocksdb":
             const Slice*,
             const Slice*) except+ nogil
 
+        Status CompactFiles(
+            const options.CompactionOptions&,
+            ColumnFamilyHandle*,
+            const vector[string]&,
+            int,
+            int,
+            vector[string]*) except+ nogil
+
         Status CreateColumnFamily(
             const options.ColumnFamilyOptions&,
             const string&,

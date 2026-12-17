@@ -1335,6 +1335,288 @@ class TestInterpreterExit(HangingScenarioTest):
             exit_with_db_open, os.path.join(self.db_loc, 'test'))
 
 
+class NotifyingCounter(AssocCounter):
+    """Calls `inside_merge`, if there is one, whenever RocksDB has it merge."""
+
+    inside_merge = None
+
+    def merge(self, key, existing_value, value):
+        if self.inside_merge is not None:
+            self.inside_merge()
+        return AssocCounter.merge(self, key, existing_value, value)
+
+
+class TestCompactFiles(TestHelper):
+    """compact_files() merges the table files it is given."""
+
+    db_class = rocksdb.DB
+
+    def setUp(self):
+        TestHelper.setUp(self)
+        self.options = {}
+        self.db = self.open_db()
+
+    def open_db(self):
+        # RocksDB compacts nothing here by itself.
+        opts = rocksdb.Options(
+            create_if_missing=True,
+            create_missing_column_families=True,
+            disable_auto_compactions=True,
+            **self.options)
+        other = rocksdb.ColumnFamilyOptions(disable_auto_compactions=True)
+        return self.db_class(
+            os.path.join(self.db_loc, 'test'), opts,
+            column_families={b'other': other})
+
+    def reopen(self, **options):
+        self.options = options
+        self.db.close()
+        self.db = self.open_db()
+
+    def files(self, column_family=b'default'):
+        return [f for f in self.db.get_live_files_metadata()
+                if f['column_family_name'] == column_family]
+
+    def flush(self, column_family=b'default'):
+        """Returns the table file that now holds what was written to the
+        column family. The binding has no flush(): opening a DB writes what it
+        recovers from the write-ahead log into a new file in level 0."""
+        before = [f['name'] for f in self.files(column_family)]
+        self.db.close()
+        self.db = self.open_db()
+        (new,) = [f for f in self.files(column_family)
+                  if f['name'] not in before]
+        self.assertEqual(0, new['level'])
+        return new
+
+    def test_merges_the_named_files_and_no_others(self):
+        for x in range(100):
+            self.db.put(int_to_bytes(x), b'old')
+        self.flush()
+        self.db.compact_range()
+        (large,) = self.files()
+        self.assertGreater(large['level'], 0)
+
+        small = []
+        for round_ in range(3):
+            self.db.put(b'50', int_to_bytes(round_))
+            small.append(self.flush()['name'])
+
+        self.db.compact_files(small, 0)
+
+        self.assertIn(large, self.files())
+        (merged,) = [f for f in self.files() if f != large]
+        self.assertEqual(0, merged['level'])
+        self.assertNotIn(merged['name'], small)
+        self.assertEqual(b'2', self.db.get(b'50'))
+        self.assertEqual(b'old', self.db.get(b'51'))
+
+    def test_puts_the_result_into_the_output_level(self):
+        names = []
+        for round_ in range(2):
+            self.db.put(int_to_bytes(round_), b'v')
+            names.append(self.flush()['name'])
+
+        self.db.compact_files(names, 1)
+
+        (merged,) = self.files()
+        self.assertEqual(1, merged['level'])
+        self.assertEqual((b'0', b'1'), (merged['smallestkey'], merged['largestkey']))
+
+    def test_returns_the_paths_of_the_files_it_wrote(self):
+        names = []
+        for round_ in range(2):
+            self.db.put(int_to_bytes(round_), b'v')
+            names.append(self.flush()['name'])
+
+        written = self.db.compact_files(names, 1)
+
+        (path,) = written
+        self.assertIsInstance(path, str)
+        self.assertTrue(os.path.isfile(path))
+        (merged,) = self.files()
+        self.assertEqual(merged['name'], '/' + os.path.basename(path))
+
+        # A path names a file for the next call as well.
+        self.db.compact_files(written, 2)
+        self.assertEqual([2], [f['level'] for f in self.files()])
+
+    def test_output_file_size_limit_splits_the_result(self):
+        names = []
+        for round_ in range(3):
+            for x in range(100):  # 100 kB that do not compress
+                self.db.put(int_to_bytes(1000 * round_ + x), os.urandom(1000))
+            names.append(self.flush()['name'])
+
+        written = self.db.compact_files(
+            names, 1, output_file_size_limit=100 * 1000)
+
+        self.assertGreater(len(written), 1)
+        self.assertEqual(len(written), len(self.files()))
+
+    def test_compresses_as_the_options_of_the_column_family_say(self):
+        self.reopen(compression=rocksdb.CompressionType.no_compression)
+        names = []
+        for round_ in range(2):
+            for x in range(100):  # 100 kB, next to nothing if compressed
+                self.db.put(int_to_bytes(1000 * round_ + x), b'x' * 1000)
+            names.append(self.flush()['name'])
+
+        self.db.compact_files(names, 1)
+
+        (merged,) = self.files()
+        self.assertGreater(merged['size'], 200 * 1000)
+
+    def test_fifo_compaction_style(self):
+        self.reopen(compaction_style='fifo')
+        names = []
+        for round_ in range(3):
+            self.db.put(int_to_bytes(round_), b'v')
+            names.append(self.flush()['name'])
+
+        # Nothing else merges these files, and there is only level 0.
+        self.db.compact_range()
+        self.assertEqual(set(names), {f['name'] for f in self.files()})
+        with self.assertRaises(rocksdb.errors.InvalidArgument):
+            self.db.compact_files(names, 1)
+
+        self.db.compact_files(names, 0)
+
+        (merged,) = self.files()
+        self.assertEqual((b'0', b'2'), (merged['smallestkey'], merged['largestkey']))
+
+    def test_column_family(self):
+        other = []
+        for round_ in range(2):
+            handle = self.db.get_column_family(b'other')
+            self.db.put((handle, b'k'), int_to_bytes(round_))
+            self.db.put(b'k', int_to_bytes(round_))
+            other.append(self.flush(b'other')['name'])
+        default = self.files()
+        self.assertEqual(2, len(default))
+
+        # They are files of that column family and of no other.
+        with self.assertRaises(rocksdb.errors.InvalidArgument):
+            self.db.compact_files(other, 1)
+
+        handle = self.db.get_column_family(b'other')
+        self.db.compact_files(other, 1, column_family=handle)
+
+        self.assertEqual([1], [f['level'] for f in self.files(b'other')])
+        self.assertEqual(default, self.files())
+        self.assertEqual(b'1', self.db.get((handle, b'k')))
+
+    def two_files_with_values_to_merge(self):
+        """To compact these two files RocksDB has to merge two values, which
+        it does inside compact_files(), on the thread that calls it. Returns
+        the merge operator and the names of the files."""
+        operator = NotifyingCounter()
+        self.reopen(merge_operator=operator)
+        self.db.put(b'k', b'1')
+        names = [self.flush()['name']]
+        self.db.merge(b'k', b'2')
+        names.append(self.flush()['name'])
+        return operator, names
+
+    def test_marks_the_files_while_it_compacts_them(self):
+        operator, names = self.two_files_with_values_to_merge()
+        self.assertEqual(
+            [False, False], [f['being_compacted'] for f in self.files()])
+
+        seen = []
+        operator.inside_merge = lambda: seen.append(self.files())
+        self.db.compact_files(names, 1)
+        operator.inside_merge = None
+
+        self.assertTrue(seen)
+        for files in seen:
+            self.assertEqual(
+                dict.fromkeys(names, True),
+                {f['name']: f['being_compacted'] for f in files})
+        self.assertEqual([False], [f['being_compacted'] for f in self.files()])
+        self.assertEqual(b'3', self.db.get(b'k'))
+
+    def test_refuses_files_that_are_being_compacted(self):
+        operator, names = self.two_files_with_values_to_merge()
+
+        refused = []
+
+        def compact_them_again():
+            try:
+                self.db.compact_files(names, 1)
+            except rocksdb.errors.Aborted:
+                refused.append(True)
+
+        operator.inside_merge = compact_them_again
+        self.db.compact_files(names, 1)
+        operator.inside_merge = None
+
+        self.assertTrue(refused)
+        self.assertEqual([1], [f['level'] for f in self.files()])
+        self.assertEqual(b'3', self.db.get(b'k'))
+
+    def test_refuses_what_it_cannot_compact(self):
+        self.db.put(b'k', b'v')
+        name = self.flush()['name']
+
+        for names, output_level in (
+                ([], 1),                # nothing to compact
+                (['/999999.sst'], 1),   # no such file
+                ([name], 99)):          # no such level
+            with self.subTest(names=names, output_level=output_level):
+                with self.assertRaises(rocksdb.errors.InvalidArgument):
+                    self.db.compact_files(names, output_level)
+
+        self.assertEqual([name], [f['name'] for f in self.files()])
+
+    def test_closed_db(self):
+        self.db.put(b'k', b'v')
+        name = self.flush()['name']
+        self.db.close()
+        with self.assertRaisesRegex(RuntimeError, 'closed DB'):
+            self.db.compact_files([name], 1)
+
+
+def compact_files_while_db_mutex_is_held(db_path):
+    """Call compact_files() while RocksDB is inside the comparator with its DB
+    mutex held. compact_files() has to wait for that mutex, and the comparator
+    cannot return without the GIL."""
+    def wait():
+        time.sleep(1)  # by now the other thread waits for the DB mutex
+
+    comparator = ActsInsideCall(wait)
+    db = open_with_two_files_to_compact(db_path, comparator)
+    names = [f['name'] for f in db.get_live_files_metadata()]
+    assert len(names) == 2
+    finished = []
+
+    def compact_files():
+        assert comparator.entered.wait(comparator.WAIT)
+        try:
+            db.compact_files(names, 1)
+        except rocksdb.errors.Error:
+            # compact_range() is compacting the files, or has done so.
+            pass
+        finished.append(True)
+
+    other_thread = threading.Thread(target=compact_files)
+    other_thread.start()
+    comparator.act_in_next_call(on_other_thread=False)
+    db.compact_range()
+    other_thread.join()
+
+    assert finished
+    assert db.get(b'105') == b'1'
+    db.close()
+
+
+class TestCompactFilesWithDbMutexHeld(HangingScenarioTest):
+    def test_compact_files_returns(self):
+        self.assert_completes(
+            compact_files_while_db_mutex_is_held,
+            os.path.join(self.db_loc, 'test'))
+
+
 class TestDBColumnFamilies(TestHelper):
     def setUp(self):
         TestHelper.setUp(self)

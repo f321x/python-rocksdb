@@ -72,6 +72,7 @@ from .errors import InvalidArgument
 from .errors import RocksIOError
 from .errors import MergeInProgress
 from .errors import Incomplete
+from .errors import Aborted
 
 import atexit
 import collections
@@ -117,6 +118,9 @@ cdef check_status(const Status& st):
 
     if st.IsIncomplete():
         raise Incomplete(st.ToString())
+
+    if st.IsAborted():
+        raise Aborted(st.ToString())
 
     raise Exception("Unknown error: %s" % st.ToString())
 ######################################################
@@ -2917,6 +2921,38 @@ cdef class DB(object):
         with nogil:
             st = self.wrapped_db.CompactRange(c_options, cf_handle, begin_ptr, end_ptr)
         check_status(st)
+
+    def compact_files(self, input_file_names, int output_level,
+                      ColumnFamilyHandle column_family=None,
+                      output_file_size_limit=None):
+        self._ensure_open()
+        cdef options.CompactionOptions c_options
+        cdef vector[string] c_input_file_names
+        cdef vector[string] c_output_file_names
+        cdef Status st
+
+        # Compress as the options of the column family say. Older releases of
+        # RocksDB default to Snappy here, whatever those options are.
+        c_options.compression = options.kDisableCompressionOption
+        if output_file_size_limit is not None:
+            c_options.output_file_size_limit = output_file_size_limit
+
+        for name in input_file_names:
+            c_input_file_names.push_back(path_to_string(name))
+
+        cdef db.ColumnFamilyHandle* cf_handle = self.wrapped_db.DefaultColumnFamily()
+        if column_family:
+            cf_handle = (<ColumnFamilyHandle?>column_family).get_handle()
+
+        # Waits for RocksDB's DB mutex, and compacts on this thread, which
+        # calls the Python callbacks. -1: into the DB's only path.
+        with nogil:
+            st = self.wrapped_db.CompactFiles(
+                c_options, cf_handle, c_input_file_names, output_level,
+                -1, cython.address(c_output_file_names))
+        check_status(st)
+
+        return [string_to_path(written) for written in c_output_file_names]
 
     @staticmethod
     def __parse_read_opts(

@@ -349,6 +349,54 @@ Database object
             ``force``
                 Always compact bottommost level
 
+    .. py:method:: compact_files(input_file_names, output_level, column_family=None, output_file_size_limit=None)
+
+        Merges the given table files into new ones in ``output_level``, on
+        the calling thread, and returns when that is done.
+
+        :py:meth:`compact_range` compacts whatever holds keys of a range, down
+        to the last level, which rewrites a large file to get rid of a few
+        small ones; under FIFO compaction it merges nothing at all. This
+        method takes just the files it is given. It is for programs that
+        decide themselves what is compacted and when, for example with
+        :py:attr:`rocksdb.Options.disable_auto_compactions` or the compaction
+        style ``"none"``. ::
+
+            # Merge the files of level 0 into one.
+            names = [f['name'] for f in db.get_live_files_metadata()
+                     if f['level'] == 0 and not f['being_compacted']]
+            if names:
+                db.compact_files(names, 0)
+
+        RocksDB compacts further files along with the given ones where the
+        order of the data requires it: the files of ``output_level`` that
+        hold keys of the same range, and older files of level 0 that do.
+
+        :param input_file_names:
+            The files: each a ``name`` as :py:meth:`get_live_files_metadata`
+            and :py:meth:`get_column_family_meta_data` report it, or a path
+            as this method returns it. All of them have to belong to
+            ``column_family``.
+        :type input_file_names: list of str
+        :param int output_level:
+            The level for the new files. It cannot be a level above the
+            given files, which is one with a smaller number. Under FIFO
+            compaction it can only be ``0``.
+        :param column_family: The column family. The default one if ``None``.
+        :type column_family: :py:class:`rocksdb.ColumnFamilyHandle`
+        :param int output_file_size_limit:
+            A new file is started once the current one has reached this many
+            bytes. If ``None`` everything goes into one file.
+        :returns: The paths of the new files.
+        :rtype: list of str
+        :raises rocksdb.errors.InvalidArgument:
+            For a file that the column family does not have, for an
+            ``output_level`` that is not possible and without any file.
+        :raises rocksdb.errors.Aborted:
+            If one of the files is being compacted already.
+
+        The new files are compressed as the options of the column family say.
+
     .. py:attribute:: options
 
         Returns the associated :py:class:`rocksdb.Options` instance.
@@ -534,5 +582,6 @@ Errors
 .. py:exception:: rocksdb.errors.RocksIOError
 .. py:exception:: rocksdb.errors.MergeInProgress
 .. py:exception:: rocksdb.errors.Incomplete
+.. py:exception:: rocksdb.errors.Aborted
 
 

@@ -14,11 +14,20 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
 * **Python 3.15 is supported**, including the free-threaded ``3.15t`` build.
   No source change was needed. CI now tests 3.15, and its free-threaded leg
   moved from 3.14t to 3.15t; the ThreadSanitizer run stays on 3.14t.
-* **The table files of a DB are described in full.**
-  ``DB.get_live_files_metadata()`` now names the column family of every file
-  (``column_family_name``) and tells whether a compaction is reading it
-  (``being_compacted``), and ``DB.get_column_family_meta_data()`` lists the
-  files of every level (``levels``) next to the ``name`` of the column family.
+* **``DB.compact_files()`` is new.** It merges just the table files it is
+  given, into a level of choice. ``DB.compact_range()`` can only compact
+  everything that holds keys of a range, which rewrites a large file to get rid
+  of a few small ones, and merges nothing at all under FIFO compaction. It is
+  for programs that decide themselves what is compacted and when.
+
+  * To choose the files, ``DB.get_live_files_metadata()`` now names the
+    column family of every file (``column_family_name``) and tells whether a
+    compaction is reading it (``being_compacted``), and
+    ``DB.get_column_family_meta_data()`` lists the files of every level
+    (``levels``) next to the ``name`` of the column family.
+  * A file that is being compacted already is refused with the new
+    ``rocksdb.errors.Aborted``. Every operation that RocksDB aborts raises it
+    now; that was a plain ``Exception`` saying "Unknown error".
 * **Deadlocks with Python callbacks are fixed.** RocksDB calls a Python
   comparator, merge operator or prefix extractor from its own threads, the
   comparator even while it holds its internal DB mutex. In a few places the

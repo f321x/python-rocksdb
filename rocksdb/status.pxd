@@ -12,4 +12,5 @@ cdef extern from "rocksdb/status.h" namespace "rocksdb":
         cpp_bool IsIOError() nogil const
         cpp_bool IsMergeInProgress() nogil const
         cpp_bool IsIncomplete() nogil const
+        cpp_bool IsAborted() nogil const
         string ToString() except+ nogil
