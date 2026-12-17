@@ -22,7 +22,7 @@ used concurrently from many threads for:
   ``get_column_family``, ``column_families``), which is serialized per DB by an
   internal lock;
 * ``close`` — concurrent and repeated ``close()`` calls are safe and idempotent,
-  as is a garbage-collected ``__dealloc__`` running on another thread.
+  as is the finalizer of a garbage-collected DB running on another thread.
 
 The closing contract
 --------------------

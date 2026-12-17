@@ -4,6 +4,7 @@ import cython
 from libcpp.string cimport string
 from libcpp.deque cimport deque
 from libcpp.vector cimport vector
+from libcpp.unordered_set cimport unordered_set
 from cpython cimport bool as py_bool
 from libcpp cimport bool as cpp_bool
 from libc.stdint cimport uint32_t
@@ -2020,6 +2021,22 @@ cdef class WriteBatchIterator(object):
 # So everything that can wait runs inside `with nogil:`. That is not only the
 # DB methods: deleting an iterator or a column family handle locks the DB
 # mutex too.
+#
+# Garbage collection: a DB that nobody closed is closed when it is collected,
+# and an iterator or a snapshot gives back what it holds in RocksDB. Two things
+# make that work whatever the collector does:
+#
+# * The DB keeps track of the RocksDB iterators and snapshots it has handed
+#   out, not of the Python objects that wrap them. close() can therefore
+#   release them without those objects, in whichever order the collector
+#   finalizes a DB and its iterators; a wrapper that is finalized after its DB
+#   was closed finds nothing left to release.
+# * The teardown runs in __del__. The cycle collector clears the objects of a
+#   reference cycle before it deallocates them, so in __dealloc__ what the
+#   teardown needs (the DB's column family lists, an iterator's reference to
+#   its DB) can be gone already; __del__ runs before anything is cleared.
+#   __dealloc__ repeats the teardown, which is idempotent, as the last resort
+#   for an object whose __del__ did not get to do it.
 @cython.no_gc_clear
 cdef class DB(object):
     cdef Options opts
@@ -2036,13 +2053,13 @@ cdef class DB(object):
     cdef vector[db.ColumnFamilyDescriptor] column_family_descriptors
     cdef vector[db.ColumnFamilyHandle*] column_family_handles
     cdef string db_path
-    # WeakSets of live iterators/snapshots so close() can release the C++
-    # resources they hold BEFORE the DB is closed (see _release_children).
-    cdef object _iterators
-    cdef object _snapshots
-    # Per-DB lifecycle lock. Guards close()/__dealloc__ self-races, the
+    # The RocksDB iterators and snapshots that this DB has handed out and not
+    # got back yet (see "Garbage collection" above). Guarded by _lock.
+    cdef unordered_set[iterator.Iterator*] iterators
+    cdef unordered_set[const snapshot.Snapshot*] snapshots
+    # Per-DB lifecycle lock. Guards close()/finalizer self-races, the
     # column-family list read-modify-writes, and snapshot/iterator teardown
-    # against a concurrent close() (e.g. a GC-driven __dealloc__ on another
+    # against a concurrent close() (e.g. a GC-driven finalizer on another
     # thread). The data path (get/put/delete/write/iterator creation) is
     # intentionally NOT guarded by it.
     #
@@ -2050,8 +2067,8 @@ cdef class DB(object):
     # `with nogil:` C++ calls below (a cython.critical_section is released by a
     # nogil block, so it could not); (2) it must be REENTRANT. A garbage
     # collection triggered by an allocation inside a locked region can finalize a
-    # Snapshot/iterator of this same DB on this same thread, whose __dealloc__
-    # re-enters the lock through _force_close — a non-reentrant lock would
+    # Snapshot/iterator of this same DB on this same thread, whose finalizer
+    # re-enters the lock to release it — a non-reentrant lock would
     # self-deadlock there. close() additionally performs the *blocking* RocksDB
     # drain (CancelAllBackgroundWork/Close) OUTSIDE the lock so a background
     # thread's finalizer cannot deadlock against it either.
@@ -2062,14 +2079,12 @@ cdef class DB(object):
         cdef Status st
         cdef bytes default_cf_name = db.kDefaultColumnFamilyName
         # First, so the lifecycle lock is always available even if a later
-        # allocation here fails and __dealloc__ -> close() runs.
+        # allocation here fails and the finalizer's close() runs.
         self._lock = threading.RLock()
         self.wrapped_db = NULL
         self.opts = None
         self.cf_handles = []
         self.cf_options = []
-        self._iterators = weakref.WeakSet()
-        self._snapshots = weakref.WeakSet()
 
         # Atomically claim the Options object up front so two threads cannot
         # both attach the same mutable Options to a DB. The claim is released by
@@ -2201,36 +2216,51 @@ cdef class DB(object):
         # Options is already claimed (in_use set) by __cinit__'s try_acquire.
         self.opts = opts
 
-    cdef _register_iterator(self, it):
-        self._iterators.add(it)
+    cdef track_iterator(self, iterator.Iterator* ptr):
+        with self._lock:
+            self.iterators.insert(ptr)
 
-    cdef _register_snapshot(self, snap):
-        self._snapshots.add(snap)
+    cdef release_iterator(self, iterator.Iterator* ptr):
+        # Delete an iterator of this DB, unless close() has done that already.
+        with self._lock:
+            if self.iterators.erase(ptr):
+                # ~Iterator() can take RocksDB's DB mutex, so without the GIL
+                # (see "Calling into RocksDB" above).
+                with nogil:
+                    del ptr
+
+    cdef track_snapshot(self, const snapshot.Snapshot* ptr):
+        with self._lock:
+            self.snapshots.insert(ptr)
+
+    cdef release_snapshot(self, const snapshot.Snapshot* ptr):
+        # Release a snapshot of this DB, unless close() has done that already.
+        cdef db.DB* wrapped
+        with self._lock:
+            if self.snapshots.erase(ptr):
+                wrapped = self.wrapped_db
+                with nogil:
+                    wrapped.ReleaseSnapshot(ptr)
 
     cdef _release_children(self):
-        # Deterministically free every outstanding iterator and snapshot BEFORE
-        # the underlying DB is closed. An open rocksdb::Iterator pins a column
+        # Get back every iterator and snapshot that is still out, BEFORE the
+        # underlying DB is closed. An open rocksdb::Iterator pins a column
         # family SuperVersion and a live snapshot must be released through the
         # DB; if either survives into DB::Close() rocksdb aborts (the
-        # ColumnFamilySet::~ColumnFamilySet 'last_ref' assertion) or we later
-        # dereference an already-closed DB. We must not rely on Python
-        # finalization order, which is not guaranteed at GC/interpreter shutdown.
+        # ColumnFamilySet::~ColumnFamilySet 'last_ref' assertion) or refuses to
+        # close.
         #
-        # Called only from close(), which already holds self._lock, so we invoke
-        # the _locked workers directly to avoid a needless re-acquire. The
-        # _force_close_locked workers are idempotent, so even if a child finalizes
-        # here (the lock is reentrant) it is harmless. The list() materialises
-        # strong refs so the WeakSets are not mutated under iteration.
-        cdef BaseIterator it
-        cdef Snapshot snap
-        if self._iterators is not None:
-            for it in list(self._iterators):
-                it._force_close_locked()
-            self._iterators.clear()
-        if self._snapshots is not None:
-            for snap in list(self._snapshots):
-                snap._force_close_locked()
-            self._snapshots.clear()
+        # Called only from close(), which holds self._lock.
+        cdef db.DB* wrapped = self.wrapped_db
+        cdef iterator.Iterator* it
+        cdef const snapshot.Snapshot* snap
+        with nogil:
+            for it in self.iterators:
+                del it
+            self.iterators.clear()
+            for snap in self.snapshots:
+                wrapped.ReleaseSnapshot(snap)
+            self.snapshots.clear()
 
     cdef _destroy_cf_handles_locked(self):
         # Destroy the owned C++ ColumnFamilyHandles explicitly, here under the
@@ -2260,10 +2290,9 @@ cdef class DB(object):
         cdef db.DB* wrapped
         # Phase 1, under the lock: release children and detach all Python-side
         # state, then NULL wrapped_db. This is the part that must be serialized
-        # against a concurrent close() / GC __dealloc__ / snapshot release. The
-        # children are released while wrapped_db is still valid (their
-        # _force_close_locked guards on it). The lock is reentrant, so a child
-        # finalized by GC on THIS thread inside here does not self-deadlock.
+        # against a concurrent close() / GC finalizer / snapshot release. The
+        # lock is reentrant, so a child finalized by GC on THIS thread inside
+        # here does not self-deadlock.
         with self._lock:
             if self.wrapped_db == NULL:
                 return
@@ -2301,12 +2330,18 @@ cdef class DB(object):
             st = wrapped.Close()
         check_status(st)
 
+    def __del__(self):
+        # close() may raise (e.g. check_status), and a finalizer has nobody to
+        # raise to.
+        try:
+            self.close()
+        except Exception:
+            pass
+
     def __dealloc__(self):
         if type(self) != DB:
             self.wrapped_db = NULL
             return
-        # close() may raise (e.g. check_status); never propagate out of a
-        # destructor, especially during interpreter shutdown.
         try:
             self.close()
         except Exception:
@@ -2549,6 +2584,7 @@ cdef class DB(object):
         self._ensure_open()
         cdef options.ReadOptions opts
         cdef KeysIterator it
+        cdef iterator.Iterator* ptr
         cdef db.ColumnFamilyHandle* cf_handle = self.wrapped_db.DefaultColumnFamily()
         if column_family:
             cf_handle = column_family.get_handle()
@@ -2557,13 +2593,15 @@ cdef class DB(object):
         it = KeysIterator(self, column_family)
 
         with nogil:
-            it.ptr = self.wrapped_db.NewIterator(opts, cf_handle)
+            ptr = self.wrapped_db.NewIterator(opts, cf_handle)
+        it.adopt(ptr)
         return it
 
     def itervalues(self, ColumnFamilyHandle column_family=None, *args, **kwargs):
         self._ensure_open()
         cdef options.ReadOptions opts
         cdef ValuesIterator it
+        cdef iterator.Iterator* ptr
         cdef db.ColumnFamilyHandle* cf_handle = self.wrapped_db.DefaultColumnFamily()
         if column_family:
             cf_handle = column_family.get_handle()
@@ -2573,13 +2611,15 @@ cdef class DB(object):
         it = ValuesIterator(self)
 
         with nogil:
-            it.ptr = self.wrapped_db.NewIterator(opts, cf_handle)
+            ptr = self.wrapped_db.NewIterator(opts, cf_handle)
+        it.adopt(ptr)
         return it
 
     def iteritems(self, ColumnFamilyHandle column_family=None, *args, **kwargs):
         self._ensure_open()
         cdef options.ReadOptions opts
         cdef ItemsIterator it
+        cdef iterator.Iterator* ptr
         cdef db.ColumnFamilyHandle* cf_handle = self.wrapped_db.DefaultColumnFamily()
         if column_family:
             cf_handle = column_family.get_handle()
@@ -2588,7 +2628,8 @@ cdef class DB(object):
         it = ItemsIterator(self, column_family)
 
         with nogil:
-            it.ptr = self.wrapped_db.NewIterator(opts, cf_handle)
+            ptr = self.wrapped_db.NewIterator(opts, cf_handle)
+        it.adopt(ptr)
         return it
 
     def iterskeys(self, column_families, *args, **kwargs):
@@ -2613,7 +2654,7 @@ cdef class DB(object):
         cdef list ret = []
         for it_ptr in iters:
             it = KeysIterator(self, next(cf_iter))
-            it.ptr = it_ptr
+            it.adopt(it_ptr)
             ret.append(it)
         return ret
 
@@ -2638,7 +2679,7 @@ cdef class DB(object):
         cdef list ret = []
         for it_ptr in iters:
             it = ValuesIterator(self)
-            it.ptr = it_ptr
+            it.adopt(it_ptr)
             ret.append(it)
         return ret
 
@@ -2665,7 +2706,7 @@ cdef class DB(object):
         cdef list ret = []
         for it_ptr in iters:
             it = ItemsIterator(self, next(cf_iter))
-            it.ptr = it_ptr
+            it.adopt(it_ptr)
             ret.append(it)
         return ret
 
@@ -2791,7 +2832,7 @@ cdef class DB(object):
         opts.verify_checksums = py_opts['verify_checksums']
         opts.fill_cache = py_opts['fill_cache']
         if py_opts['snapshot'] is not None:
-            opts.snapshot = (<Snapshot?>(py_opts['snapshot'])).ptr
+            opts.snapshot = (<Snapshot?>(py_opts['snapshot'])).live_ptr()
 
         if py_opts['total_order_seek'] is not None:
             opts.total_order_seek = py_opts['total_order_seek']
@@ -3013,39 +3054,31 @@ cdef class Snapshot(object):
     cdef object __weakref__
 
     def __cinit__(self, DB db):
+        cdef const snapshot.Snapshot* ptr
         self.db = db
         self.ptr = NULL
-        with nogil: self.ptr = db.wrapped_db.GetSnapshot()
-        db._register_snapshot(self)
+        with nogil:
+            ptr = db.wrapped_db.GetSnapshot()
+        db.track_snapshot(ptr)
+        self.ptr = ptr
+
+    def __del__(self):
+        self._release()
 
     def __dealloc__(self):
-        self._force_close()
+        self._release()
 
-    def _force_close(self):
-        # Public entry (e.g. a GC-driven __dealloc__ on any thread): take the DB
-        # lifecycle lock so the snapshot release is mutually exclusive with
-        # DB.close(), preventing a double ReleaseSnapshot or a release against an
-        # already-closed DB. The lock is reentrant, so this is safe even when GC
-        # finalizes us on a thread that already holds it. DB.close() calls
-        # _force_close_locked() directly to skip the redundant re-acquire.
-        cdef DB db = self.db
-        if db is None:
-            self._force_close_locked()
-            return
-        with db._lock:
-            self._force_close_locked()
-
-    cdef _force_close_locked(self):
-        # Release the snapshot while the DB is still open. Idempotent; if the DB
-        # has already been closed (wrapped_db == NULL) there is nothing to
-        # release and dereferencing it would segfault, so we just drop our ref.
-        # Caller must hold self.db._lock (or self.db must be None).
-        cdef db.DB* wrapped = NULL
-        if self.ptr != NULL and self.db is not None and self.db.wrapped_db != NULL:
-            wrapped = self.db.wrapped_db
-            with nogil:
-                wrapped.ReleaseSnapshot(self.ptr)
+    def _release(self):
+        # The finalizer: runs on whichever thread collects the snapshot.
+        if self.db is not None:
+            self.db.release_snapshot(self.ptr)
         self.ptr = NULL
+
+    cdef const snapshot.Snapshot* live_ptr(self):
+        # NULL once the snapshot is released, which closing its DB does too.
+        if self.db is None or self.db.wrapped_db == NULL:
+            return NULL
+        return self.ptr
 
 
 @cython.internal
@@ -3059,42 +3092,27 @@ cdef class BaseIterator(object):
         self.db = db
         self.ptr = NULL
         self.handle = handle
-        if db is not None:
-            db._register_iterator(self)
+
+    cdef adopt(self, iterator.Iterator* ptr):
+        # Take charge of a new RocksDB iterator of self.db.
+        self.db.track_iterator(ptr)
+        self.ptr = ptr
+
+    def __del__(self):
+        self._release()
 
     def __dealloc__(self):
-        self._force_close()
+        self._release()
 
-    def _force_close(self):
-        # Public entry (e.g. a GC-driven __dealloc__ on any thread): take the DB
-        # lifecycle lock so iterator teardown is mutually exclusive with
-        # DB.close(). The lock is reentrant, so this is safe even when GC
-        # finalizes us on a thread that already holds it. DB.close() calls
-        # _force_close_locked() directly to skip the redundant re-acquire.
-        cdef DB db = self.db
-        if db is None:
-            self._force_close_locked()
-            return
-        with db._lock:
-            self._force_close_locked()
-
-    cdef _force_close_locked(self):
-        # Delete the underlying rocksdb::Iterator and forget it. Idempotent, and
-        # called from DB.close() (before DB::Close()) so the iterator stops
-        # pinning its column family's SuperVersion in time to avoid the
-        # ColumnFamilySet 'last_ref' assertion. Caller must hold self.db._lock
-        # (or self.db must be None).
-        #
-        # ~Iterator() can take RocksDB's DB mutex, so the GIL is released for
-        # it (see "Calling into RocksDB" above the DB class).
-        cdef iterator.Iterator* ptr = self.ptr
-        if ptr != NULL:
-            self.ptr = NULL
-            with nogil:
-                del ptr
+    def _release(self):
+        # The finalizer: runs on whichever thread collects the iterator.
+        if self.db is not None:
+            self.db.release_iterator(self.ptr)
+        self.ptr = NULL
 
     cdef _ensure_valid(self):
-        if self.ptr == NULL:
+        # Closing the DB deletes its iterators.
+        if self.ptr == NULL or self.db.wrapped_db == NULL:
             raise RuntimeError(
                 "Iterator is no longer valid (its DB has been closed)")
 
@@ -3211,6 +3229,7 @@ cdef class ReversedIterator(object):
         return self.it
 
     def __next__(self):
+        self.it._ensure_valid()
         if not self.it.ptr.Valid():
             raise StopIteration()
 

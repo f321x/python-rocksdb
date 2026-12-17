@@ -853,6 +853,68 @@ class TestComparatorCalledWithDbMutexHeld(HangingScenarioTest):
             reopen_while_compacting, os.path.join(self.db_loc, 'test'), True)
 
 
+def lose_in_cycle(*objects):
+    """Put the objects into a reference cycle. Once the caller has dropped its
+    own references, only the cycle collector can free them."""
+    cycle = list(objects)
+    cycle.append(cycle)
+
+
+class TestGarbageCollection(TestHelper):
+    """Nobody has to close a DB or release its iterators and snapshots: that
+    happens when they are garbage collected. It has to work as well when a
+    reference cycle leaves them to the cycle collector, which clears the
+    objects of a cycle before it deallocates them.
+    """
+
+    def setUp(self):
+        TestHelper.setUp(self)
+        self.path = os.path.join(self.db_loc, 'test')
+
+    def open_db(self):
+        return rocksdb.DB(self.path, rocksdb.Options(create_if_missing=True))
+
+    def assert_closed(self):
+        # RocksDB refuses to open a path that an open DB still has locked.
+        db = self.open_db()
+        self.assertEqual(b'1', db.get(b'a'))
+        db.close()
+
+    def test_db(self):
+        db = self.open_db()
+        db.put(b'a', b'1')
+        lose_in_cycle(db)
+        del db
+        gc.collect()
+        self.assert_closed()
+
+    def test_db_with_iterator_and_snapshot(self):
+        db = self.open_db()
+        db.put(b'a', b'1')
+        lose_in_cycle(db, db.iterkeys(), db.snapshot())
+        del db
+        gc.collect()
+        self.assert_closed()
+
+    def test_iterator_holding_the_last_reference_to_its_db(self):
+        db = self.open_db()
+        db.put(b'a', b'1')
+        it = db.iteritems()
+        it.seek_to_first()
+        lose_in_cycle(it)
+        del db, it
+        gc.collect()
+        self.assert_closed()
+
+    def test_snapshot_holding_the_last_reference_to_its_db(self):
+        db = self.open_db()
+        db.put(b'a', b'1')
+        lose_in_cycle(db.snapshot())
+        del db
+        gc.collect()
+        self.assert_closed()
+
+
 class TestDBColumnFamilies(TestHelper):
     def setUp(self):
         TestHelper.setUp(self)

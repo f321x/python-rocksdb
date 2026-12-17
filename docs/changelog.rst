@@ -32,6 +32,17 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
   The GIL is now released around every RocksDB call that can wait. For the
   same reason :py:func:`rocksdb.repair_db` and opening a
   :py:class:`rocksdb.BackupEngine` no longer block other Python threads.
+* **A DB that Python's cycle collector frees is closed.** A DB that was never
+  closed and sat in a reference cycle stayed open until the process ended,
+  with its ``LOCK`` file held and its background threads running: the
+  collector clears the objects of a cycle before it deallocates them, and
+  closing failed silently on the cleared state. The same happened when only
+  an iterator or a snapshot in a cycle kept the DB alive. The DB now keeps
+  track of its RocksDB iterators and snapshots itself and is torn down in
+  ``__del__``, before anything is cleared.
+* ``next()`` on a reversed iterator whose DB has been closed raises
+  ``RuntimeError`` like the other iterators, instead of crashing the
+  interpreter.
 
 Backwards-incompatible changes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

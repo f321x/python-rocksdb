@@ -101,6 +101,20 @@ def test_using_iterator_after_close_raises_cleanly(tmp_path):
     assert "RAISED" in res.stdout, f"expected a clean exception\nSTDOUT:\n{res.stdout}"
 
 
+def test_using_reversed_iterator_after_close_raises_cleanly(tmp_path):
+    res = _run(_OPEN_DB, str(tmp_path / "db"),
+               "db.put(b'a', b'1')\n"
+               "it = reversed(db.iterkeys()); it.seek_to_last()\n"
+               "db.close()\n"
+               "try:\n"
+               "    next(it)\n"
+               "    print('NO_EXCEPTION')\n"
+               "except Exception as e:\n"
+               "    print('RAISED', type(e).__name__)\n")
+    _assert_clean(res)
+    assert "RAISED" in res.stdout, f"expected a clean exception\nSTDOUT:\n{res.stdout}"
+
+
 def test_transactiondb_close_with_live_iterator_does_not_abort(tmp_path):
     res = _run(_OPEN_TDB, str(tmp_path / "tdb"),
                "db.put(b'a', b'1'); db.put(b'b', b'2')\n"
