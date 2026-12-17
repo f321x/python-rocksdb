@@ -28,6 +28,9 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
   * A file that is being compacted already is refused with the new
     ``rocksdb.errors.Aborted``. Every operation that RocksDB aborts raises it
     now; that was a plain ``Exception`` saying "Unknown error".
+* **``DB.flush()`` is new.** It writes what a column family still holds in
+  memory into a table file when the program wants it, with ``wait=False`` in
+  the background. RocksDB otherwise does that when the memtable is full.
 * **Deadlocks with Python callbacks are fixed.** RocksDB calls a Python
   comparator, merge operator or prefix extractor from its own threads, the
   comparator even while it holds its internal DB mutex. In a few places the

@@ -319,15 +319,40 @@ class TestDB(TestHelper):
         self.assertRaises(RuntimeError, self.db.put, b'k', b'v')
         self.assertRaises(RuntimeError, self.db.get, b'k')
 
+    # --- flush --------------------------------------------------------------
+
+    def test_flush_writes_the_memtable_into_a_file(self):
+        in_memtable = b'rocksdb.num-entries-active-mem-table'
+        self.db.put(b'a', b'1')
+        self.db.put(b'b', b'2')
+        self.assertEqual(b'2', self.db.get_property(in_memtable))
+        self.assertEqual([], self.db.get_live_files_metadata())
+
+        self.db.flush()
+
+        self.assertEqual(b'0', self.db.get_property(in_memtable))
+        (table_file,) = self.db.get_live_files_metadata()
+        self.assertEqual(0, table_file['level'])
+        self.assertEqual(
+            (b'a', b'b'), (table_file['smallestkey'], table_file['largestkey']))
+        self.assertEqual(b'1', self.db.get(b'a'))
+
+    def test_flush_with_nothing_to_write(self):
+        self.db.flush()
+        self.assertEqual([], self.db.get_live_files_metadata())
+
+    def test_flush_closed_db(self):
+        self.db.close()
+        with self.assertRaisesRegex(RuntimeError, 'closed DB'):
+            self.db.flush()
+
     # --- live files / column-family metadata ------------------------------
 
     def test_live_files_metadata(self):
         for x in range(10000):
             x = int_to_bytes(x)
             self.db.put(x, x)
-        # No flush() is exposed; compact_range() forces a flush + compaction so
-        # the data lands in at least one live SST file.
-        self.db.compact_range()
+        self.db.flush()
 
         meta = self.db.get_live_files_metadata()
         self.assertIsInstance(meta, list)
@@ -933,8 +958,9 @@ BACKGROUND_CALLBACKS = {
 }
 
 
-def compact_range_with_callback(label, db_path):
-    """Fill a DB that uses the given callback, compact it, read it back."""
+def write_out_with_callback(label, method, db_path):
+    """Fill a DB that uses the given callback, have RocksDB's threads write it
+    out with flush() or compact_range(), read it back."""
     option, callback_class = BACKGROUND_CALLBACKS[label]
     opts = rocksdb.Options(create_if_missing=True)
     setattr(opts, option, callback_class())
@@ -952,22 +978,30 @@ def compact_range_with_callback(label, db_path):
         else:
             db.put(key, b'3')
 
-    db.compact_range()
+    getattr(db, method)()
 
     assert [db.get(key) for key in keys] == [b'3'] * len(keys)
     db.close()
 
 
-class TestCompactRangeWithCallbacks(HangingScenarioTest):
-    """compact_range() returns only once RocksDB's background threads have
-    flushed and compacted, which they cannot do without calling the callbacks.
+class TestWaitingForBackgroundCallbacks(HangingScenarioTest):
+    """flush() and compact_range() return only once RocksDB's background
+    threads have flushed and compacted, which they cannot do without calling
+    the callbacks.
     """
 
-    def test_compact_range_returns(self):
+    def assert_returns(self, method):
         for label in BACKGROUND_CALLBACKS:
             with self.subTest(label):
                 db_path = os.path.join(self.db_loc, label.replace(' ', '_'))
-                self.assert_completes(compact_range_with_callback, label, db_path)
+                self.assert_completes(
+                    write_out_with_callback, label, method, db_path)
+
+    def test_flush_returns(self):
+        self.assert_returns('flush')
+
+    def test_compact_range_returns(self):
+        self.assert_returns('compact_range')
 
 
 class SlowOnRocksdbThreads(rocksdb.interfaces.Comparator):
@@ -1123,6 +1157,29 @@ class ActsInsideCall(rocksdb.interfaces.Comparator):
 
     def name(self):
         return b'ActsInsideCall'
+
+
+class TestFlushWithoutWaiting(TestHelper):
+    def test_returns_before_the_file_is_written(self):
+        comparator = ActsInsideCall(lambda: None)
+        self.db = rocksdb.DB(os.path.join(self.db_loc, 'test'), rocksdb.Options(
+            create_if_missing=True, comparator=comparator))
+        for x in range(10):
+            self.db.put(int_to_bytes(x), b'v')
+
+        # The RocksDB thread that flushes stays inside the comparator until
+        # it is told to proceed, which is after flush() has returned.
+        comparator.act_in_next_call(on_other_thread=True)
+        self.db.flush(wait=False)
+        self.assertTrue(comparator.entered.wait(comparator.WAIT))
+        self.assertFalse(comparator.acted.is_set())
+        comparator.proceed.set()
+
+        deadline = time.monotonic() + comparator.WAIT
+        while (not self.db.get_live_files_metadata()
+               and time.monotonic() < deadline):
+            time.sleep(0.01)
+        self.assertEqual(1, len(self.db.get_live_files_metadata()))
 
 
 def open_with_two_files_to_compact(db_path, comparator):
@@ -1379,11 +1436,9 @@ class TestCompactFiles(TestHelper):
 
     def flush(self, column_family=b'default'):
         """Returns the table file that now holds what was written to the
-        column family. The binding has no flush(): opening a DB writes what it
-        recovers from the write-ahead log into a new file in level 0."""
+        column family."""
         before = [f['name'] for f in self.files(column_family)]
-        self.db.close()
-        self.db = self.open_db()
+        self.db.flush(self.db.get_column_family(column_family))
         (new,) = [f for f in self.files(column_family)
                   if f['name'] not in before]
         self.assertEqual(0, new['level'])
@@ -1486,12 +1541,13 @@ class TestCompactFiles(TestHelper):
         self.assertEqual((b'0', b'2'), (merged['smallestkey'], merged['largestkey']))
 
     def test_column_family(self):
+        handle = self.db.get_column_family(b'other')
         other = []
         for round_ in range(2):
-            handle = self.db.get_column_family(b'other')
             self.db.put((handle, b'k'), int_to_bytes(round_))
             self.db.put(b'k', int_to_bytes(round_))
             other.append(self.flush(b'other')['name'])
+            self.flush()
         default = self.files()
         self.assertEqual(2, len(default))
 
@@ -1499,7 +1555,6 @@ class TestCompactFiles(TestHelper):
         with self.assertRaises(rocksdb.errors.InvalidArgument):
             self.db.compact_files(other, 1)
 
-        handle = self.db.get_column_family(b'other')
         self.db.compact_files(other, 1, column_family=handle)
 
         self.assertEqual([1], [f['level'] for f in self.files(b'other')])
@@ -1913,6 +1968,19 @@ class TestDBColumnFamilies(TestHelper):
         # get_handle() fires before any RocksDB call.
         self.assertRaises(ValueError, self.db.put, (self.cf_b, b'x'), b'y')
         self.assertRaises(ValueError, self.db.get, (self.cf_b, b'k'))
+
+    def test_flush(self):
+        self.db.put((self.cf_a, b'a'), b'1')
+        self.db.put((self.cf_b, b'b'), b'2')
+
+        self.db.flush(self.cf_a)
+
+        # Only that column family is written out.
+        files = self.db.get_live_files_metadata()
+        self.assertEqual([b'A'], [f['column_family_name'] for f in files])
+        self.assertEqual(
+            b'1', self.db.get_property(
+                b'rocksdb.num-entries-active-mem-table', self.cf_b))
 
     # --- per-column-family metadata ---------------------------------------
 

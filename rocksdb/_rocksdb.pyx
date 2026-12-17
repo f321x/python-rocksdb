@@ -2877,6 +2877,23 @@ cdef class DB(object):
             'levels': levels,
         }
 
+    def flush(self, ColumnFamilyHandle column_family=None, wait=True):
+        self._ensure_open()
+        cdef options.FlushOptions c_options
+        cdef Status st
+
+        c_options.wait = wait
+
+        cdef db.ColumnFamilyHandle* cf_handle = self.wrapped_db.DefaultColumnFamily()
+        if column_family:
+            cf_handle = (<ColumnFamilyHandle?>column_family).get_handle()
+
+        # Waits for the background thread that flushes, which cannot do so
+        # without calling the Python callbacks.
+        with nogil:
+            st = self.wrapped_db.Flush(c_options, cf_handle)
+        check_status(st)
+
     def compact_range(self, begin=None, end=None, ColumnFamilyHandle column_family=None, **py_options):
         self._ensure_open()
         cdef options.CompactRangeOptions c_options

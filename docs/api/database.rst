@@ -299,6 +299,24 @@ Database object
             :py:meth:`get_live_files_metadata` returns them, without ``level``
             and ``column_family_name``.
 
+    .. py:method:: flush(column_family=None, wait=True)
+
+        Writes what a column family still holds in memory, in its memtable,
+        into a new table file in level 0. Without anything to write it does
+        nothing.
+
+        RocksDB does this by itself whenever a memtable is full, see
+        :py:attr:`rocksdb.ColumnFamilyOptions.write_buffer_size`. Call it to
+        have the data in table files at a moment of your choosing, for
+        example before picking the files for :py:meth:`compact_files`.
+
+        :param column_family: The column family. The default one if ``None``.
+        :type column_family: :py:class:`rocksdb.ColumnFamilyHandle`
+        :param bool wait:
+            If ``True`` the call returns when the file is written. If
+            ``False`` it returns at once and RocksDB writes the file in the
+            background.
+
     .. py:method:: compact_range(begin=None, end=None, ** options)
 
         Compact the underlying storage for the key range [begin,end].
@@ -359,8 +377,8 @@ Database object
         small ones; under FIFO compaction it merges nothing at all. This
         method takes just the files it is given. It is for programs that
         decide themselves what is compacted and when, for example with
-        :py:attr:`rocksdb.Options.disable_auto_compactions` or the compaction
-        style ``"none"``. ::
+        :py:attr:`rocksdb.ColumnFamilyOptions.disable_auto_compactions` or the
+        compaction style ``"none"``. ::
 
             # Merge the files of level 0 into one.
             names = [f['name'] for f in db.get_live_files_metadata()
