@@ -1,11 +1,13 @@
 Changelog
 *********
 
-Version 2.5 (unreleased)
-------------------------
+Version 3.0
+-----------
 
 RocksDB 11 and Python 3.15 release: the supported and tested ranges are now
-RocksDB 8.x–11.x and CPython 3.11–3.15.
+RocksDB 8.x–11.x and CPython 3.11–3.15. The major version number changes
+because two of the changes are backwards-incompatible; they are listed under
+"Backwards-incompatible changes" below.
 
 * **RocksDB 11.x is supported** (tested on 11.0 and 11.14). RocksDB 11 removed
   the ``DB::Open()`` overloads the binding used; the DB is now opened through
@@ -110,6 +112,12 @@ Backwards-incompatible changes
   ``full_merge``, ``partial_merge`` and ``name`` for a
   :py:class:`~rocksdb.interfaces.MergeOperator`; ``name``, ``transform`` and
   ``in_domain`` for a :py:class:`~rocksdb.interfaces.SliceTransform`.
+
+  A :py:class:`~rocksdb.interfaces.MergeOperator` without ``partial_merge``
+  used to work, with an error in the ``LOG`` file of the DB for every partial
+  merge that RocksDB attempted. It has to define the method now. Returning
+  ``(False, None)`` from it tells RocksDB that two operands cannot be combined,
+  and the result is the same as before.
 
 Other changes
 ~~~~~~~~~~~~~
