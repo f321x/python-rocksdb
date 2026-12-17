@@ -345,7 +345,16 @@ Iterator
     .. py:method:: seek(key)
     
         :param bytes key: Position at the first key in the source that at or past
- 
+
+    .. py:method:: get()
+
+        Returns the entry the iterator points at, without moving it: a key, a
+        value or a ``(key, value)`` tuple, depending on the iterator.
+
+        :returns: ``None`` if the iterator points at no entry. That is the
+                  case before the first seek, once it has moved past either
+                  end, and after a seek that found nothing.
+
     Methods to support the python iterator protocol
 
     .. py:method:: __iter__()

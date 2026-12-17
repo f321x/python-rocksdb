@@ -61,6 +61,11 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
   ``RuntimeError`` like the other iterators, instead of crashing the
   interpreter. So does ``BackupEngine.create_backup()`` for a DB that has
   been closed.
+* **``get()`` on an iterator that points at no entry returns** ``None``:
+  before the first seek, once the iterator has moved past either end, and
+  after a seek that found nothing. It read from RocksDB regardless, which
+  aborted the interpreter with some builds of RocksDB (Debian's 9.10) and
+  returned made-up data with others.
 * **``None`` in place of one of the binding's objects raises** ``TypeError``
   instead of crashing the interpreter: as the options of ``DB``,
   ``TransactionDB``, ``repair_db()`` and ``list_column_families()``, in

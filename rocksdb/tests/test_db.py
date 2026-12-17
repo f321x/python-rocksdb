@@ -849,6 +849,51 @@ class TestMissingObjects(ChildProcessTest):
             os.path.join(self.db_loc, 'test'))
 
 
+def get_from_iterators_without_an_entry(db_path):
+    """get() returns the entry an iterator points at, and None where it points
+    at none: before the first seek, past either end and in an empty DB."""
+    db = rocksdb.DB(db_path, rocksdb.Options(create_if_missing=True))
+
+    def iterators():
+        return db.iterkeys(), db.itervalues(), db.iteritems()
+
+    for it in iterators():
+        assert it.get() is None  # not positioned yet
+        it.seek_to_first()
+        assert it.get() is None  # nothing to position at
+        assert reversed(it).get() is None
+
+    db.put(b'a', b'1')
+    db.put(b'b', b'2')
+    firsts = b'a', b'1', (b'a', b'1')
+    lasts = b'b', b'2', (b'b', b'2')
+    for it, first, last in zip(iterators(), firsts, lasts):
+        assert it.get() is None  # not positioned yet
+        assert reversed(it).get() is None
+        it.seek_to_first()
+        assert it.get() == first
+        it.seek(b'c')
+        assert it.get() is None  # past the last key
+        it.seek_to_last()
+        assert it.get() == last
+        assert reversed(it).get() == last
+        list(it)
+        assert it.get() is None  # ran off the end
+        it.seek_to_first()
+        list(reversed(it))
+        assert it.get() is None  # ran off the beginning
+    db.close()
+
+
+class TestIteratorWithoutAnEntry(ChildProcessTest):
+    # In a child process: with some builds of RocksDB this aborted the
+    # interpreter.
+    def test_get_returns_none(self):
+        self.assert_completes(
+            get_from_iterators_without_an_entry,
+            os.path.join(self.db_loc, 'test'))
+
+
 # What RocksDB calls back into Python for while it flushes and compacts:
 # label -> (Options attribute, callback class).
 BACKGROUND_CALLBACKS = {

@@ -3206,9 +3206,13 @@ cdef class BaseIterator(object):
         return ret
 
     def get(self):
+        # The entry the iterator points at, or None if it points at none:
+        # before the first seek, past either end, after a seek that found
+        # nothing. RocksDB leaves key() and value() undefined then.
         self._ensure_valid()
-        cdef object ret = self.get_ob()
-        return ret
+        if not self.ptr.Valid():
+            return None
+        return self.get_ob()
 
     def __reversed__(self):
         return ReversedIterator(self)
