@@ -2374,6 +2374,9 @@ cdef class DB(object):
         with nogil:
             db.CancelAllBackgroundWork(wrapped, c_safe)
             st = wrapped.Close()
+            # Close() releases what the DB holds and reports how that went; the
+            # object itself is ours to delete, whatever the status.
+            del wrapped
         check_status(st)
 
     def __del__(self):
@@ -3078,7 +3081,8 @@ cdef class TransactionDB(DB):
             self.wrapped_db = NULL
         with nogil:
             db.CancelAllBackgroundWork(wrapped, c_safe)
-            st = (<transaction_db.TransactionDB *>(wrapped)).Close()
+            st = wrapped.Close()
+            del wrapped
         check_status(st)
 
 @cython.no_gc_clear

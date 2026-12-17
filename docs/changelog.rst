@@ -46,6 +46,10 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
   an iterator or a snapshot in a cycle kept the DB alive. The DB now keeps
   track of its RocksDB iterators and snapshots itself and is torn down in
   ``__del__``, before anything is cleared.
+* **Closing a DB frees its memory.** ``DB.close()`` closed the RocksDB DB
+  object and never deleted it, which left about 100 kB behind for every DB
+  that a process had opened and closed, and about 200 kB for every
+  ``TransactionDB``.
 * ``next()`` on a reversed iterator whose DB has been closed raises
   ``RuntimeError`` like the other iterators, instead of crashing the
   interpreter.

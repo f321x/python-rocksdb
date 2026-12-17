@@ -1,5 +1,6 @@
 import multiprocessing
 import os
+import resource
 import sys
 import shutil
 import gc
@@ -722,16 +723,9 @@ class TestFixedPrefixExtractor(TestHelper):
         self.assertEqual(ref, dict(ret))
 
 
-class HangingScenarioTest(TestHelper):
-    """For scenarios that fail by hanging.
-
-    RocksDB calls the Python callbacks from its own threads, some of them while
-    it holds its DB mutex or while a Python thread waits for it. If that Python
-    thread waited with the GIL held, the callback could never run and neither
-    thread would ever continue. The stuck thread would keep the GIL, so the
-    hang cannot be noticed from inside the process: each scenario is a function
-    that runs in a child process, which is killed when it takes too long.
-    """
+class ChildProcessTest(TestHelper):
+    """For scenarios that need a process of their own: each one is a function
+    that runs in a child process, which is killed when it takes too long."""
 
     TIMEOUT = 60  # seconds; the scenarios take a few at most
 
@@ -746,6 +740,55 @@ class HangingScenarioTest(TestHelper):
             self.fail('%s%r did not finish within %d seconds'
                       % (scenario.__name__, args, self.TIMEOUT))
         self.assertEqual(0, child.exitcode)
+
+
+class HangingScenarioTest(ChildProcessTest):
+    """For scenarios that fail by hanging.
+
+    RocksDB calls the Python callbacks from its own threads, some of them while
+    it holds its DB mutex or while a Python thread waits for it. If that Python
+    thread waited with the GIL held, the callback could never run and neither
+    thread would ever continue. The stuck thread would keep the GIL, so the
+    hang cannot be noticed from inside the process.
+    """
+
+
+def open_and_close_many_times(db_path, transactional):
+    """Closing a DB gives back its memory. RocksDB keeps the DB object, some
+    100 kB with what it holds, until that object is deleted as well."""
+    def open_db():
+        opts = rocksdb.Options(create_if_missing=True)
+        if transactional:
+            return rocksdb.TransactionDB(
+                db_path, opts, tdb_opts=rocksdb.TransactionDBOptions())
+        return rocksdb.DB(db_path, opts)
+
+    def open_and_close(times):
+        for _ in range(times):
+            open_db().close()
+
+    def peak_memory():
+        # Reported in kilobytes, on macOS in bytes.
+        unit = 1 if sys.platform == 'darwin' else 1024
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit
+
+    open_and_close(100)  # also allocates what is allocated only once
+    before = peak_memory()
+    open_and_close(400)
+    grown = peak_memory() - before
+    assert grown < 400 * 50_000, '%d bytes per DB' % (grown / 400)
+
+
+class TestMemoryOfClosedDB(ChildProcessTest):
+    # In a child process: memory that earlier tests have used and freed would
+    # hide the growth.
+    def test_db(self):
+        self.assert_completes(
+            open_and_close_many_times, os.path.join(self.db_loc, 'test'), False)
+
+    def test_transaction_db(self):
+        self.assert_completes(
+            open_and_close_many_times, os.path.join(self.db_loc, 'test'), True)
 
 
 # What RocksDB calls back into Python for while it flushes and compacts:
