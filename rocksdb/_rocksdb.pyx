@@ -674,8 +674,17 @@ cdef class _ColumnFamilyHandle:
         self.handle = NULL
 
     def __dealloc__(self):
-        if not self.handle == NULL:
-            del self.handle
+        self.destroy()
+
+    cdef void destroy(self) noexcept:
+        # Delete the C++ handle; does nothing if that already happened.
+        # ~ColumnFamilyHandleImpl() takes RocksDB's DB mutex, so the GIL is
+        # released for it (see "Calling into RocksDB" above the DB class).
+        cdef db.ColumnFamilyHandle* handle = self.handle
+        if handle != NULL:
+            self.handle = NULL
+            with nogil:
+                del handle
 
     @staticmethod
     cdef from_handle_ptr(db.ColumnFamilyHandle* handle):
@@ -1997,6 +2006,20 @@ cdef class WriteBatchIterator(object):
         self.pos += 1
         return ret
 
+# Calling into RocksDB: never with the GIL held if the call can wait.
+#
+# RocksDB runs the Python callbacks (comparator, merge operator, prefix
+# extractor) on its own threads, and it calls the comparator even while it
+# holds its DB mutex, e.g. when it picks a compaction. The callback needs the
+# GIL. A Python thread that waits for RocksDB while holding the GIL -- for that
+# mutex, or for background work to finish -- therefore deadlocks with it. On a
+# free-threaded build there is no GIL to wait for, but the same wait keeps a
+# stop-the-world pause from completing while the callback's thread is parked
+# for that very pause.
+#
+# So everything that can wait runs inside `with nogil:`. That is not only the
+# DB methods: deleting an iterator or a column family handle locks the DB
+# mutex too.
 @cython.no_gc_clear
 cdef class DB(object):
     cdef Options opts
@@ -2144,11 +2167,14 @@ cdef class DB(object):
             self.cf_handles.append(wrapper)
 
     cdef inject_loggers(self, Options opts):
-        # Inject the loggers into the python callbacks.
-        # GetOptions() returns Options by value, so hold it in a local before
-        # reading info_log to avoid binding to a destroyed temporary.
-        cdef options.Options db_opts = self.wrapped_db.GetOptions(
-            self.wrapped_db.DefaultColumnFamily())
+        # Inject the DB's info log into the python callbacks. It is a DB-wide
+        # option, so one GetOptions() serves every column family. That returns
+        # Options by value: hold it in a local before reading info_log to avoid
+        # binding to a destroyed temporary.
+        cdef db.ColumnFamilyHandle* default_cf = self.wrapped_db.DefaultColumnFamily()
+        cdef options.Options db_opts
+        with nogil:
+            db_opts = self.wrapped_db.GetOptions(default_cf)
         cdef shared_ptr[logger.Logger] info_log = db_opts.info_log
         if opts.py_comparator is not None:
             opts.py_comparator.set_info_log(info_log)
@@ -2159,13 +2185,9 @@ cdef class DB(object):
         if opts.prefix_extractor is not None:
             opts.py_prefix_extractor.set_info_log(info_log)
         cdef ColumnFamilyOptions copts
-        for idx, copts in enumerate(self.cf_options):
+        for copts in self.cf_options:
             if not copts:
                 continue
-
-            db_opts = self.wrapped_db.GetOptions(
-                self.column_family_handles[idx])
-            info_log = db_opts.info_log
 
             if copts.py_comparator is not None:
                 copts.py_comparator.set_info_log(info_log)
@@ -2229,9 +2251,7 @@ cdef class DB(object):
         # handles, so the caller clears that vector WITHOUT deleting again.
         cdef _ColumnFamilyHandle cfh
         for cfh in self.cf_handles:
-            if cfh.handle != NULL:
-                del cfh.handle
-                cfh.handle = NULL
+            cfh.destroy()
 
     def close(self, safe=True):
         cdef ColumnFamilyOptions copts
@@ -2747,7 +2767,10 @@ cdef class DB(object):
         if column_family:
             cf_handle = (<ColumnFamilyHandle?>column_family).get_handle()
 
-        st = self.wrapped_db.CompactRange(c_options, cf_handle, begin_ptr, end_ptr)
+        # Waits for the background threads to flush and compact, which they
+        # cannot do without calling the Python callbacks.
+        with nogil:
+            st = self.wrapped_db.CompactRange(c_options, cf_handle, begin_ptr, end_ptr)
         check_status(st)
 
     @staticmethod
@@ -2866,9 +2889,8 @@ cdef class DB(object):
             # free-threaded build that dealloc can be deferred to another thread
             # and run after the DB is closed, where deleting the handle would
             # dereference freed DB internals (see _destroy_cf_handles_locked).
-            if real_handle is not None and real_handle.handle != NULL:
-                del real_handle.handle
-                real_handle.handle = NULL
+            if real_handle is not None:
+                real_handle.destroy()
             del real_handle
             if copts:
                 copts.in_use = False
@@ -2879,7 +2901,8 @@ def repair_db(db_name, Options opts):
     cdef string db_path
 
     db_path = path_to_string(db_name)
-    st = db.RepairDB(db_path, deref(opts.opts))
+    with nogil:
+        st = db.RepairDB(db_path, deref(opts.opts))
     check_status(st)
 
 
@@ -3061,9 +3084,14 @@ cdef class BaseIterator(object):
         # pinning its column family's SuperVersion in time to avoid the
         # ColumnFamilySet 'last_ref' assertion. Caller must hold self.db._lock
         # (or self.db must be None).
-        if self.ptr != NULL:
-            del self.ptr
+        #
+        # ~Iterator() can take RocksDB's DB mutex, so the GIL is released for
+        # it (see "Calling into RocksDB" above the DB class).
+        cdef iterator.Iterator* ptr = self.ptr
+        if ptr != NULL:
             self.ptr = NULL
+            with nogil:
+                del ptr
 
     cdef _ensure_valid(self):
         if self.ptr == NULL:
@@ -3220,10 +3248,11 @@ cdef class BackupEngine(object):
             self.py_env = env_ob
 
         c_backup_dir = path_to_string(backup_dir)
-        st = backup.BackupEngine_Open(
-            c_env,
-            backup.BackupEngineOptions(c_backup_dir),
-            cython.address(self.engine))
+        with nogil:
+            st = backup.BackupEngine_Open(
+                c_env,
+                backup.BackupEngineOptions(c_backup_dir),
+                cython.address(self.engine))
 
         check_status(st)
 

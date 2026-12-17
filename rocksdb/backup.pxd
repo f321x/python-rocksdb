@@ -13,7 +13,7 @@ cdef extern from "rocksdb/utilities/backup_engine.h" namespace "rocksdb":
     ctypedef uint32_t BackupID
 
     cdef cppclass BackupEngineOptions:
-        BackupEngineOptions(const string& backup_dir)
+        BackupEngineOptions(const string& backup_dir) nogil
 
     cdef struct BackupInfo:
         BackupID backup_id
@@ -32,4 +32,4 @@ cdef extern from "rocksdb/utilities/backup_engine.h" namespace "rocksdb":
     cdef Status BackupEngine_Open "rocksdb::BackupEngine::Open"(
             Env*,
             const BackupEngineOptions&,
-            BackupEngine**)
+            BackupEngine**) except+ nogil

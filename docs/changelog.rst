@@ -14,6 +14,24 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
 * **Python 3.15 is supported**, including the free-threaded ``3.15t`` build.
   No source change was needed. CI now tests 3.15, and its free-threaded leg
   moved from 3.14t to 3.15t; the ThreadSanitizer run stays on 3.14t.
+* **Deadlocks with Python callbacks are fixed.** RocksDB calls a Python
+  comparator, merge operator or prefix extractor from its own threads, the
+  comparator even while it holds its internal DB mutex. In a few places the
+  binding still waited for RocksDB with the GIL held, so that neither side
+  could continue:
+
+  * ``DB.compact_range()`` never returned once RocksDB had to call one of
+    these callbacks to carry it out.
+  * With a Python comparator, ``DB.close()``, ``DB.drop_column_family()``,
+    opening a DB and destroying an iterator could hang while RocksDB was
+    picking a compaction. On free-threaded builds this needed a garbage
+    collection at the same moment, and happened far more often with recent
+    RocksDB 11 releases, which lock that mutex whenever an iterator is
+    destroyed.
+
+  The GIL is now released around every RocksDB call that can wait. For the
+  same reason :py:func:`rocksdb.repair_db` and opening a
+  :py:class:`rocksdb.BackupEngine` no longer block other Python threads.
 
 Backwards-incompatible changes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

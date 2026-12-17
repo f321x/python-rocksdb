@@ -1,7 +1,10 @@
+import multiprocessing
 import os
 import sys
 import shutil
 import gc
+import threading
+import time
 import unittest
 import rocksdb
 from itertools import takewhile
@@ -717,6 +720,138 @@ class TestFixedPrefixExtractor(TestHelper):
         ref = {b'00002.z': b'z', b'00002.y': b'y', b'00002.x': b'x'}
         ret = takewhile(lambda item: item[0].startswith(b'00002'), it)
         self.assertEqual(ref, dict(ret))
+
+
+class HangingScenarioTest(TestHelper):
+    """For scenarios that fail by hanging.
+
+    RocksDB calls the Python callbacks from its own threads, some of them while
+    it holds its DB mutex or while a Python thread waits for it. If that Python
+    thread waited with the GIL held, the callback could never run and neither
+    thread would ever continue. The stuck thread would keep the GIL, so the
+    hang cannot be noticed from inside the process: each scenario is a function
+    that runs in a child process, which is killed when it takes too long.
+    """
+
+    TIMEOUT = 60  # seconds; the scenarios take a few at most
+
+    def assert_completes(self, scenario, *args):
+        child = multiprocessing.get_context('spawn').Process(
+            target=scenario, args=args)
+        child.start()
+        child.join(self.TIMEOUT)
+        if child.is_alive():
+            child.kill()
+            child.join()
+            self.fail('%s%r did not finish within %d seconds'
+                      % (scenario.__name__, args, self.TIMEOUT))
+        self.assertEqual(0, child.exitcode)
+
+
+# What RocksDB calls back into Python for while it flushes and compacts:
+# label -> (Options attribute, callback class).
+BACKGROUND_CALLBACKS = {
+    'comparator': ('comparator', SimpleComparator),
+    'merge operator': ('merge_operator', FullCounter),
+    'associative merge operator': ('merge_operator', AssocCounter),
+    'prefix extractor': ('prefix_extractor', StaticPrefix),
+}
+
+
+def compact_range_with_callback(label, db_path):
+    """Fill a DB that uses the given callback, compact it, read it back."""
+    option, callback_class = BACKGROUND_CALLBACKS[label]
+    opts = rocksdb.Options(create_if_missing=True)
+    setattr(opts, option, callback_class())
+    if option == 'prefix_extractor':
+        # Only with a filter policy is the extractor needed to write SST files.
+        opts.table_factory = rocksdb.BlockBasedTableFactory(
+            filter_policy=rocksdb.BloomFilterPolicy(10))
+    db = rocksdb.DB(db_path, opts)
+
+    keys = [int_to_bytes(x) for x in range(10000, 10100)]
+    for key in keys:
+        if option == 'merge_operator':
+            db.merge(key, b'1')
+            db.merge(key, b'2')
+        else:
+            db.put(key, b'3')
+
+    db.compact_range()
+
+    assert [db.get(key) for key in keys] == [b'3'] * len(keys)
+    db.close()
+
+
+class TestCompactRangeWithCallbacks(HangingScenarioTest):
+    """compact_range() returns only once RocksDB's background threads have
+    flushed and compacted, which they cannot do without calling the callbacks.
+    """
+
+    def test_compact_range_returns(self):
+        for label in BACKGROUND_CALLBACKS:
+            with self.subTest(label):
+                db_path = os.path.join(self.db_loc, label.replace(' ', '_'))
+                self.assert_completes(compact_range_with_callback, label, db_path)
+
+
+class SlowOnRocksdbThreads(rocksdb.interfaces.Comparator):
+    """Bytewise order, but slow the first few times RocksDB calls it from one
+    of its own threads. With a compaction due when the DB is opened, that is
+    while RocksDB picks the compaction, which it does with its DB mutex held.
+    """
+
+    def __init__(self):
+        self.python_thread = threading.get_ident()
+        self.slow_calls = 10
+
+    def compare(self, a, b):
+        if self.slow_calls and threading.get_ident() != self.python_thread:
+            self.slow_calls -= 1
+            time.sleep(0.002)
+        return (a > b) - (a < b)
+
+    def name(self):
+        return b'SlowOnRocksdbThreads'
+
+
+def reopen_while_compacting(db_path, with_iterator):
+    """Close and reopen a DB over and over while RocksDB compacts it.
+
+    Every reopen flushes the recovered writes into a level-0 file, and here one
+    such file is enough to start a compaction. So the DB is opened, an iterator
+    destroyed and the DB closed again while RocksDB is picking a compaction:
+    all three need the DB mutex that it holds while it calls the comparator.
+    """
+    def open_db():
+        return rocksdb.DB(db_path, rocksdb.Options(
+            create_if_missing=True,
+            comparator=SlowOnRocksdbThreads(),
+            level0_file_num_compaction_trigger=1))
+
+    rounds = 10
+    db = open_db()
+    for round_ in range(rounds):
+        it = db.iterkeys() if with_iterator else None
+        for x in range(100, 110):
+            db.put(int_to_bytes(x), int_to_bytes(round_))
+        del it
+        db.close()
+        db = open_db()
+
+    assert db.get(b'105') == int_to_bytes(rounds - 1)
+    db.close()
+
+
+class TestComparatorCalledWithDbMutexHeld(HangingScenarioTest):
+    def test_close_and_reopen(self):
+        self.assert_completes(
+            reopen_while_compacting, os.path.join(self.db_loc, 'test'), False)
+
+    def test_destroy_iterator(self):
+        self.assert_completes(
+            reopen_while_compacting, os.path.join(self.db_loc, 'test'), True)
+
 
 class TestDBColumnFamilies(TestHelper):
     def setUp(self):

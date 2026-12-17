@@ -134,6 +134,15 @@ Three layers cooperate:
   directive). The existing `bytes_to_string(...)` calls in the `.pyx` callbacks
   are still correct and need not be undone.
 
+- **Never call into RocksDB with the GIL held if the call can wait** — for its
+  DB mutex, for background work, or for I/O. RocksDB calls the Python
+  comparator from its own threads while it holds its DB mutex, so a Python
+  thread that waits for RocksDB outside `with nogil:` deadlocks with it (on a
+  free-threaded build: together with a stop-the-world pause). C++ destructors
+  count: deleting an iterator or a `ColumnFamilyHandle` locks the DB mutex. See
+  the comment above `cdef class DB` in `_rocksdb.pyx`; the `HangingScenarioTest`
+  cases in `rocksdb/tests/test_db.py` reproduce the hangs.
+
 - **`rocksdb-ng` ships the same top-level `rocksdb` import package** as the
   upstream `rocksdb` distribution, so the two cannot be co-installed. Reflect
   this in any install docs.

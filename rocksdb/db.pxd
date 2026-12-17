@@ -181,7 +181,7 @@ cdef extern from "rocksdb/db.h" namespace "rocksdb":
         ColumnFamilyHandle* DefaultColumnFamily()
 
 
-    cdef Status RepairDB(const string& dbname, const options.Options&)
+    cdef Status RepairDB(const string& dbname, const options.Options&) except+ nogil
 
     cdef Status ListColumnFamilies "rocksdb::DB::ListColumnFamilies" (
         const options.Options&,
