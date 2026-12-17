@@ -6,6 +6,13 @@
 # default of the parameter.
 #cython: allow_none_for_extension_args=False
 import cython
+
+# The first header of RocksDB that the module includes: it stops the
+# compilation with one clear message if that RocksDB is outside the supported
+# range. Keep it above the cimports, which include all the others.
+cdef extern from "cpp/version_check.hpp":
+    pass
+
 from libcpp.string cimport string
 from libcpp.deque cimport deque
 from libcpp.vector cimport vector

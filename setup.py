@@ -9,8 +9,6 @@ import pkgconfig
 from Cython.Build import cythonize
 from setuptools import Extension, setup
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-
 # Supported RocksDB C++ API range. Below MIN_ROCKSDB the headers lack APIs this
 # binding needs (e.g. <rocksdb/utilities/backup_engine.h>, added in 7.0) and the
 # build explodes mid-compile with an opaque error; at or above it the binding is
@@ -155,14 +153,6 @@ def main():
     # Fail fast on an unsupported RocksDB instead of silently building and then
     # breaking later in an opaque way.
     enforce_rocksdb_version(detect_rocksdb_version(ext_args.get('include_dirs')))
-
-    # Compile-time backstop: force-include a header that #errors out on an
-    # unsupported <rocksdb/version.h>. This covers the case where the version
-    # could not be detected above (RocksDB on the compiler's default search
-    # path), turning a wall of missing-symbol errors into one clear message.
-    extra_compile_args += [
-        '-include', os.path.join(HERE, 'rocksdb', 'cpp', 'version_check.hpp'),
-    ]
 
     rocksdb_extension = Extension(
         'rocksdb._rocksdb',

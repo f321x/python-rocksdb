@@ -24,10 +24,10 @@ a *static* `librocksdb.a`, you must re-add those codecs in `setup.py`.
 anything outside the range — both anything older (below the floor, headers like
 `<rocksdb/utilities/backup_engine.h>` are missing and the build would otherwise
 fail opaquely mid-compile) and a newer-than-tested major (unverified, and may
-rely on changed APIs). The force-included `rocksdb/cpp/version_check.hpp` is a
-compile-time backstop for when the version can't be detected before compiling
-(RocksDB on the default search path); keep its bounds in sync with `MIN_ROCKSDB` /
-`MAX_TESTED_ROCKSDB_MAJOR`.
+rely on changed APIs). `rocksdb/cpp/version_check.hpp`, the first RocksDB header
+that `_rocksdb.pyx` includes, is a compile-time backstop for when the version
+can't be detected before compiling (RocksDB on the default search path); keep its
+bounds in sync with `MIN_ROCKSDB` / `MAX_TESTED_ROCKSDB_MAJOR`.
 
 Raising the range to a new RocksDB major touches, besides those two bounds: the
 `rocksdb_ver` matrices in `build.yml`, `ROCKSDB_REF` in `freethreading.yml`, the

@@ -6,8 +6,9 @@
 // detects the RocksDB version via pkg-config / <rocksdb/version.h> and aborts
 // with a clear message before compiling -- but it cannot see the version when
 // RocksDB lives on the compiler's default search path (no pkg-config, no
-// INCLUDE_PATH). setup.py force-includes this header (-include) so that case
-// still fails with one clear message instead of a wall of "missing symbol" /
+// INCLUDE_PATH). _rocksdb.pyx includes this header before any other header of
+// RocksDB, after Python.h, which has to precede every standard header, so that
+// case still fails with one clear message instead of a wall of "missing symbol" /
 // "no such file" errors deep in the build for a too-old RocksDB (e.g.
 // <rocksdb/utilities/backup_engine.h>, which only exists from RocksDB 7.0
 // onward), or a silently-built, untested module for a too-new one.
