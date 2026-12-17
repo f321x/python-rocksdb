@@ -1,5 +1,10 @@
 #cython: language_level=3
 #cython: freethreading_compatible=True
+# An argument declared with one of the classes below must be such an object.
+# By default Cython also lets None through, and reading a field of None as if
+# it were that object crashes. None is accepted only where it is the declared
+# default of the parameter.
+#cython: allow_none_for_extension_args=False
 import cython
 from libcpp.string cimport string
 from libcpp.deque cimport deque
@@ -2977,7 +2982,7 @@ cdef class DB(object):
             self.cf_options.append(copts)
             return handle.weakref
 
-    def drop_column_family(self, ColumnFamilyHandle weak_handle not None):
+    def drop_column_family(self, ColumnFamilyHandle weak_handle):
         self._ensure_open()
         cdef db.ColumnFamilyHandle* cf_handle
         cdef ColumnFamilyOptions copts
@@ -3051,6 +3056,8 @@ cdef class TransactionDB(DB):
         # caller's Options stuck in_use forever.
         try:
             db_path = path_to_string(db_name)
+            if tdb_opts is None:
+                tdb_opts = TransactionDBOptions()
             if not tdb_opts.try_acquire():
                 raise InvalidArgument(
                     "Transaction Options object is already used by another DB")

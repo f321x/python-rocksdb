@@ -143,6 +143,11 @@ Three layers cooperate:
   the comment above `cdef class DB` in `_rocksdb.pyx`; the `HangingScenarioTest`
   cases in `rocksdb/tests/test_db.py` reproduce the hangs.
 
+- **A typed argument rejects `None`** (`allow_none_for_extension_args=False`
+  at the top of `_rocksdb.pyx`): `def f(self, Options opts)` raises `TypeError`
+  for `None` instead of reading a field of it and crashing. Where `None` is
+  meant to be accepted, make it the parameter's default and handle it.
+
 - **Finalizers must cope with whatever the garbage collector does.** It clears
   the objects of a reference cycle before deallocating them, finalizes a DB and
   its iterators in any order, and can run inside a callback from RocksDB. So a

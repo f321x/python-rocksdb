@@ -61,6 +61,13 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
   ``RuntimeError`` like the other iterators, instead of crashing the
   interpreter. So does ``BackupEngine.create_backup()`` for a DB that has
   been closed.
+* **``None`` in place of one of the binding's objects raises** ``TypeError``
+  instead of crashing the interpreter: as the options of ``DB``,
+  ``TransactionDB``, ``repair_db()`` and ``list_column_families()``, in
+  ``DB.write()``, ``DB.create_column_family()`` and
+  ``BackupEngine.create_backup()``, and when assigned to ``table_factory`` or
+  ``memtable_factory``. A ``TransactionDB`` opened without ``tdb_opts``
+  crashed as well; it now gets default ``TransactionDBOptions``.
 
 Backwards-incompatible changes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

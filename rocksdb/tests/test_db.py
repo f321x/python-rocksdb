@@ -791,6 +791,64 @@ class TestMemoryOfClosedDB(ChildProcessTest):
             open_and_close_many_times, os.path.join(self.db_loc, 'test'), True)
 
 
+def pass_none_for_objects(db_loc):
+    """None is not an Options, a WriteBatch or a DB: whatever needs one of the
+    binding's objects has to refuse it."""
+    db_path = os.path.join(db_loc, 'db')
+    other_path = os.path.join(db_loc, 'other')
+    db = rocksdb.DB(db_path, rocksdb.Options(create_if_missing=True))
+    engine = rocksdb.BackupEngine(os.path.join(db_loc, 'backups'))
+    opts = rocksdb.Options()
+    cf_opts = rocksdb.ColumnFamilyOptions()
+
+    calls = {
+        'DB': lambda: rocksdb.DB(other_path, None),
+        'TransactionDB': lambda: rocksdb.TransactionDB(other_path, None),
+        'repair_db': lambda: rocksdb.repair_db(other_path, None),
+        'list_column_families':
+            lambda: rocksdb.list_column_families(db_path, None),
+        'write': lambda: db.write(None),
+        'create_column_family':
+            lambda: db.create_column_family(b'more', None),
+        'drop_column_family': lambda: db.drop_column_family(None),
+        'create_backup': lambda: engine.create_backup(None),
+        'Options.table_factory':
+            lambda: setattr(opts, 'table_factory', None),
+        'Options.memtable_factory':
+            lambda: setattr(opts, 'memtable_factory', None),
+        'ColumnFamilyOptions.table_factory':
+            lambda: setattr(cf_opts, 'table_factory', None),
+        'ColumnFamilyOptions.memtable_factory':
+            lambda: setattr(cf_opts, 'memtable_factory', None),
+    }
+    for name, call in calls.items():
+        try:
+            call()
+        except TypeError:
+            continue
+        raise AssertionError('%s accepted None' % name)
+    db.close()
+
+
+def open_transaction_db_without_its_options(db_path):
+    db = rocksdb.TransactionDB(db_path, rocksdb.Options(create_if_missing=True))
+    db.put(b'a', b'b')
+    assert db.get(b'a') == b'b'
+    assert isinstance(db.transaction_options, rocksdb.TransactionDBOptions)
+    db.close()
+
+
+class TestMissingObjects(ChildProcessTest):
+    # In a child process: these crashed the interpreter.
+    def test_none_is_refused(self):
+        self.assert_completes(pass_none_for_objects, self.db_loc)
+
+    def test_transaction_db_options_are_optional(self):
+        self.assert_completes(
+            open_transaction_db_without_its_options,
+            os.path.join(self.db_loc, 'test'))
+
+
 # What RocksDB calls back into Python for while it flushes and compacts:
 # label -> (Options attribute, callback class).
 BACKGROUND_CALLBACKS = {
