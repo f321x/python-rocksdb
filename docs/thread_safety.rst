@@ -37,6 +37,22 @@ would be a logic error under the GIL. Make sure all worker threads have stopped
 using a DB before you close it. (Closing concurrently with *other* ``close()``
 calls, or with a GC-driven finalization, is safe — that is handled internally.)
 
+When the interpreter exits
+--------------------------
+
+Close a DB when you are done with it. One that is still open when the
+interpreter exits is not closed for you: other threads may still be using it,
+and Python does not promise to finalize the objects that are left at that
+point.
+
+What the binding does at that moment is end RocksDB's background work for every
+DB that is still open: it waits for running flushes and compactions and lets no
+new ones start. RocksDB runs them on its own threads, which call your
+comparator, merge operator or prefix extractor, and a thread that needs the
+interpreter once it is shutting down never continues. The process would wait
+for it instead of exiting. Reading from such a DB keeps working during the
+shutdown, and writing does until a write needs a flush.
+
 Objects confined to one thread
 ------------------------------
 

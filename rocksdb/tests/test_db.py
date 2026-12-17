@@ -1174,6 +1174,35 @@ class TestGarbageCollectionInsideCallback(HangingScenarioTest):
             os.path.join(self.db_loc, 'test'))
 
 
+def exit_with_db_open(db_path):
+    """Let the interpreter exit with a DB that is still open and referenced,
+    while RocksDB is inside a call of its comparator on the thread that
+    flushes the memtable.
+
+    A thread that needs the interpreter after it has begun to exit never
+    continues: it is blocked for good, up to Python 3.13 ended. RocksDB waits
+    for its threads when the process exits, and the DB, which is finalized
+    during the exit, waits for the flush.
+    """
+    global db_left_open
+    comparator = ActsInsideCall(lambda: time.sleep(1))
+    db_left_open = rocksdb.DB(db_path, rocksdb.Options(
+        create_if_missing=True,
+        comparator=comparator,
+        write_buffer_size=64 * 1024))
+    comparator.act_in_next_call(on_other_thread=True)
+    comparator.proceed.set()
+    for x in range(100):  # more than the memtable holds: RocksDB flushes it
+        db_left_open.put(int_to_bytes(1000 + x), b'v' * 1024)
+    assert comparator.entered.wait(comparator.WAIT)
+
+
+class TestInterpreterExit(HangingScenarioTest):
+    def test_db_left_open(self):
+        self.assert_completes(
+            exit_with_db_open, os.path.join(self.db_loc, 'test'))
+
+
 class TestDBColumnFamilies(TestHelper):
     def setUp(self):
         TestHelper.setUp(self)

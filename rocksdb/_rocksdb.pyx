@@ -2075,11 +2075,30 @@ cdef void run_postponed_finalizers() noexcept:
             return
         teardown()
 
-# The last occasion. Once the interpreter is finalizing, RocksDB's threads can
-# no longer call into Python: from Python 3.14 on such a thread is stopped for
-# good, and the process, which waits for RocksDB's threads when it exits, hangs
-# if a DB that is still open has a callback to make.
-atexit.register(lambda: run_postponed_finalizers())
+# Weak references to every DB that has been opened and is still alive.
+cdef set live_dbs = set()
+
+@atexit.register
+def _prepare_for_interpreter_exit():
+    # Once the interpreter is finalizing, RocksDB's threads can no longer call
+    # into Python: a thread that tries is blocked for good (up to Python 3.13
+    # it is ended instead). RocksDB joins its threads when the process exits,
+    # and a DB that is finalized during the shutdown waits for its background
+    # work, so a DB with a callback still to make would keep the process from
+    # exiting. This is the last moment at which that work can be brought to an
+    # end.
+    #
+    # The DBs are not closed: whoever still references one may be using it,
+    # from a daemon thread or an exit handler that runs after this one, and
+    # closing a DB that is in use is the one thing nobody may do to it.
+    cdef DB db_ob
+    for ref in list(live_dbs):
+        db_ob = ref()
+        if db_ob is not None:
+            db_ob.stop_background_work()
+    # Also the last occasion for the postponed finalizers. Those do close their
+    # DBs, which nobody references any more.
+    run_postponed_finalizers()
 
 @cython.no_gc_clear
 cdef class DB(object):
@@ -2101,6 +2120,7 @@ cdef class DB(object):
     # got back yet (see "Garbage collection" above). Guarded by _lock.
     cdef unordered_set[iterator.Iterator*] iterators
     cdef unordered_set[const snapshot.Snapshot*] snapshots
+    cdef object __weakref__
     # Per-DB lifecycle lock. Guards close()/finalizer self-races, the
     # column-family list read-modify-writes, and snapshot/iterator teardown
     # against a concurrent close() (e.g. a GC-driven finalizer on another
@@ -2221,6 +2241,19 @@ cdef class DB(object):
         check_status(st)
         self.setup_handles()
         self.inject_loggers(opts)
+        live_dbs.add(weakref.ref(self, live_dbs.discard))
+
+    cdef stop_background_work(self):
+        # For the exit of the interpreter. Running flushes and compactions are
+        # waited for and no new ones start. Reading keeps working, and writing
+        # does until a write needs a flush. Under the lock, so that the DB
+        # cannot be closed meanwhile.
+        cdef db.DB* wrapped
+        with self._lock:
+            wrapped = self.wrapped_db
+            if wrapped != NULL:
+                with nogil:
+                    db.CancelAllBackgroundWork(wrapped, True)
 
     cdef setup_handles(self):
         for handle in self.column_family_handles:

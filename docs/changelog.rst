@@ -34,6 +34,13 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
     work, which then waited for itself. Such a release is now postponed; the
     next call that creates a DB, an iterator or a snapshot or that closes a DB
     carries it out, and the exit of the interpreter does at the latest.
+  * A process did not exit when a DB with one of these callbacks was still
+    open and RocksDB was flushing or compacting while the interpreter shut
+    down. A thread that needs the interpreter at that point never continues,
+    and RocksDB waits for its threads when the process exits, as does a DB
+    that is finalized during the shutdown. When the interpreter exits, the
+    binding now ends the background work of every DB that is still open. It
+    does not close them; see :doc:`thread_safety`.
 
   The GIL is now released around every RocksDB call that can wait. For the
   same reason :py:func:`rocksdb.repair_db` and opening a
