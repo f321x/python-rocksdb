@@ -3354,6 +3354,7 @@ cdef class BackupEngine(object):
 
         c_flush_before_backup = flush_before_backup
 
+        db._ensure_open()
         with nogil:
             st = self.engine.CreateNewBackup(db.wrapped_db, c_flush_before_backup)
         check_status(st)

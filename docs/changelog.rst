@@ -59,7 +59,8 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
   ``TransactionDB``.
 * ``next()`` on a reversed iterator whose DB has been closed raises
   ``RuntimeError`` like the other iterators, instead of crashing the
-  interpreter.
+  interpreter. So does ``BackupEngine.create_backup()`` for a DB that has
+  been closed.
 
 Backwards-incompatible changes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

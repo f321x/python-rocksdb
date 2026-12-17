@@ -115,6 +115,22 @@ def test_using_reversed_iterator_after_close_raises_cleanly(tmp_path):
     assert "RAISED" in res.stdout, f"expected a clean exception\nSTDOUT:\n{res.stdout}"
 
 
+def test_backing_up_a_closed_db_raises_cleanly(tmp_path):
+    for kind, open_stmt in (("db", _OPEN_DB), ("tdb", _OPEN_TDB)):
+        res = _run(open_stmt, str(tmp_path / kind),
+                   "db.put(b'a', b'1')\n"
+                   f"engine = rocksdb.BackupEngine({str(tmp_path / (kind + '-backups'))!r})\n"
+                   "db.close()\n"
+                   "try:\n"
+                   "    engine.create_backup(db)\n"
+                   "    print('NO_EXCEPTION')\n"
+                   "except RuntimeError as e:\n"
+                   "    print('RAISED', e)\n")
+        _assert_clean(res)
+        assert "RAISED operation on a closed DB" in res.stdout, (
+            f"expected a clean exception\nSTDOUT:\n{res.stdout}")
+
+
 def test_transactiondb_close_with_live_iterator_does_not_abort(tmp_path):
     res = _run(_OPEN_TDB, str(tmp_path / "tdb"),
                "db.put(b'a', b'1'); db.put(b'b', b'2')\n"
