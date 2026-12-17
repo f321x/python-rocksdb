@@ -177,5 +177,15 @@ Three layers cooperate:
   rootless Podman. **CI never publishes**; releases are uploaded manually
   (see `contrib/sdist/README.md`).
 
+`build.yml` and `freethreading.yml` compile RocksDB with the runner's compiler, so
+they run on a fixed image (`os: [ubuntu-26.04]`), not on `ubuntu-latest`: a
+RocksDB release does not build with every compiler that comes after it. Both build
+RocksDB with `contrib/ci/build-rocksdb.sh`, which stages `make install-shared`
+in the directory that is cached; the jobs copy that into `/usr/local`. RocksDB's
+`make` is not run a second time: from 11.8 on, its Makefile refuses to run with
+other compiler flags than those of the build. Moving to a newer image means
+changing `os` in both files and seeing every RocksDB version of the matrix build
+on it.
+
 Push to a `force_ci/all/**` (or per-workflow `force_ci/<name>/**`) branch to force
 workflows to run outside of a PR.

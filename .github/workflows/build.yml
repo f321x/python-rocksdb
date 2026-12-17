@@ -15,22 +15,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Build the RocksDB C library and cache the result.
+  # Build the RocksDB C library and cache what it installs.
   librocksdb:
     name: 'Build librocksdb'
     runs-on: ${{ matrix.os }}
     env:
       LIBROCKSDB_PATH: /opt/rocksdb-${{ matrix.rocksdb_ver }}
     strategy:
+      # A release that fails to build says nothing about the others: let them
+      # finish, so that they are cached and it is known which ones build.
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        # A fixed image instead of ubuntu-latest: RocksDB is compiled with the
+        # compiler of the image, and a release of RocksDB is not written
+        # against the compilers that come after it. The image is also part of
+        # the cache key, because a library runs on the image it was built on,
+        # not on an older one. Moving to a newer image is a change to make and
+        # to test here; RocksDB from 10.7 on needs a C++20 compiler (GCC >= 11).
+        os: [ubuntu-26.04]
         rocksdb_ver: ['v11.14.0', 'v10.10.1', 'v9.10.0', 'v8.9.1']
 
     steps:
+      - uses: actions/checkout@v6
+        name: 'Checkout source repository'
+
       - uses: actions/cache@v5
         id: cache-librocksdb
         with:
-          key: ${{ matrix.os }}-librocksdb-${{ matrix.rocksdb_ver }}
+          # The hash: a change to how RocksDB is built must not be answered
+          # with a library that was built the old way.
+          key: ${{ matrix.os }}-librocksdb-${{ matrix.rocksdb_ver }}-${{ hashFiles('contrib/ci/build-rocksdb.sh', '.github/workflows/build.yml') }}
           path: ${{ env.LIBROCKSDB_PATH }}
 
       - name: 'Install dependencies'
@@ -39,16 +53,12 @@ jobs:
           sudo apt install -y libsnappy-dev libbz2-dev liblz4-dev libz-dev
           libgflags-dev libzstd-dev
 
-      - name: 'Clone & build RocksDB ${{ matrix.rocksdb_ver }}'
+      - name: 'Build RocksDB ${{ matrix.rocksdb_ver }}'
         if: steps.cache-librocksdb.outputs.cache-hit != 'true'
-        # RocksDB >= 7 requires a C++17 toolchain and >= 10.7 a C++20 one
-        # (GCC >= 11); ubuntu-latest's GCC is fine.
-        run: >
-          git clone https://github.com/facebook/rocksdb --depth 1
-          --branch ${{ matrix.rocksdb_ver }} ${{ env.LIBROCKSDB_PATH }} &&
-          pushd ${{ env.LIBROCKSDB_PATH }} &&
-          CXXFLAGS='-flto -Os -s' PORTABLE=1 make shared_lib -j 4 &&
-          popd
+        env:
+          CXXFLAGS: '-flto -Os'
+          LDFLAGS: '-s'
+        run: contrib/ci/build-rocksdb.sh ${{ matrix.rocksdb_ver }} "$LIBROCKSDB_PATH"
 
   test:
     name: 'Build and test python-rocksdb'
@@ -62,7 +72,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        # The image that the job above built RocksDB on.
+        os: [ubuntu-26.04]
         # '3.15t' is the free-threaded build (setup-python supports the 't'
         # variants).
         py_ver: ['3.11', '3.12', '3.13', '3.14', '3.15', '3.15t']
@@ -85,21 +96,18 @@ jobs:
           sudo apt install -y libsnappy-dev libbz2-dev liblz4-dev libz-dev
           libgflags-dev libzstd-dev
 
-      # Recover the pre-built C library.
-      - uses: actions/cache@v5
-        id: cache-librocksdb
+      # Recover the pre-built C library: the same key as in the job above.
+      - uses: actions/cache/restore@v5
         with:
-          key: ${{ matrix.os }}-librocksdb-${{ matrix.rocksdb_ver }}
+          key: ${{ matrix.os }}-librocksdb-${{ matrix.rocksdb_ver }}-${{ hashFiles('contrib/ci/build-rocksdb.sh', '.github/workflows/build.yml') }}
           path: ${{ env.LIBROCKSDB_PATH }}
+          fail-on-cache-miss: true
 
       - name: 'Install RocksDB ${{ matrix.rocksdb_ver }}'
-        if: steps.cache-librocksdb.outputs.cache-hit == 'true'
         # DO NOT FORGET to call `ldconfig`!
         run: |
-          pushd ${{ env.LIBROCKSDB_PATH }} &&
-          sudo make install-shared &&
-          sudo ldconfig &&
-          popd
+          sudo cp -dR "$LIBROCKSDB_PATH"/usr/local/. /usr/local/
+          sudo ldconfig
 
       - name: Build and install python-rocksdb
         # Use `pip install` instead of `setup.py` so build-dependencies from
