@@ -14,6 +14,11 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
 * **Python 3.15 is supported**, including the free-threaded ``3.15t`` build.
   No source change was needed. CI now tests 3.15, and its free-threaded leg
   moved from 3.14t to 3.15t; the ThreadSanitizer run stays on 3.14t.
+* **The table files of a DB are described in full.**
+  ``DB.get_live_files_metadata()`` now names the column family of every file
+  (``column_family_name``) and tells whether a compaction is reading it
+  (``being_compacted``), and ``DB.get_column_family_meta_data()`` lists the
+  files of every level (``levels``) next to the ``name`` of the column family.
 * **Deadlocks with Python callbacks are fixed.** RocksDB calls a Python
   comparator, merge operator or prefix extractor from its own threads, the
   comparator even while it holds its internal DB mutex. In a few places the

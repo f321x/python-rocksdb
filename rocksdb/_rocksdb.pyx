@@ -30,6 +30,7 @@ from . cimport cache
 from . cimport logger
 from . cimport snapshot
 from . cimport db
+from . cimport metadata
 from . cimport iterator
 from . cimport backup
 # Direct cimports (no module alias): the Python class `Env` below takes the
@@ -149,6 +150,17 @@ cdef string path_to_string(object path) except *:
 cdef object string_to_path(string path):
     fs_encoding = sys.getfilesystemencoding().encode('ascii')
     return PyUnicode_Decode(path.c_str(), path.size(), fs_encoding, "replace")
+
+cdef dict describe_table_file(const metadata.SstFileMetaData& table_file):
+    return {
+        'name': string_to_path(table_file.name),
+        'size': table_file.size,
+        'smallestkey': string_to_bytes(table_file.smallestkey),
+        'largestkey': string_to_bytes(table_file.largestkey),
+        'smallest_seqno': table_file.smallest_seqno,
+        'largest_seqno': table_file.largest_seqno,
+        'being_compacted': table_file.being_compacted,
+    }
 
 ## Here comes the stuff for the comparator
 @cython.internal
@@ -2814,40 +2826,51 @@ cdef class DB(object):
 
     def get_live_files_metadata(self):
         self._ensure_open()
-        cdef vector[db.LiveFileMetaData] metadata
+        cdef vector[metadata.LiveFileMetaData] table_files
+        cdef size_t i
 
         with nogil:
-            self.wrapped_db.GetLiveFilesMetaData(cython.address(metadata))
+            self.wrapped_db.GetLiveFilesMetaData(cython.address(table_files))
 
         ret = []
-        for ob in metadata:
-            t = {}
-            t['name'] = string_to_path(ob.name)
-            t['level'] = ob.level
-            t['size'] = ob.size
-            t['smallestkey'] = string_to_bytes(ob.smallestkey)
-            t['largestkey'] = string_to_bytes(ob.largestkey)
-            t['smallest_seqno'] = ob.smallest_seqno
-            t['largest_seqno'] = ob.largest_seqno
-
+        for i in range(table_files.size()):
+            t = describe_table_file(table_files[i])
+            t['column_family_name'] = string_to_bytes(table_files[i].column_family_name)
+            t['level'] = table_files[i].level
             ret.append(t)
 
         return ret
 
     def get_column_family_meta_data(self, ColumnFamilyHandle column_family=None):
         self._ensure_open()
-        cdef db.ColumnFamilyMetaData metadata
+        cdef metadata.ColumnFamilyMetaData cf_meta
+        cdef const metadata.LevelMetaData* level
+        cdef size_t i, j
 
         cdef db.ColumnFamilyHandle* cf_handle = self.wrapped_db.DefaultColumnFamily()
         if column_family:
             cf_handle = (<ColumnFamilyHandle?>column_family).get_handle()
 
         with nogil:
-            self.wrapped_db.GetColumnFamilyMetaData(cf_handle, cython.address(metadata))
+            self.wrapped_db.GetColumnFamilyMetaData(cf_handle, cython.address(cf_meta))
+
+        levels = []
+        for i in range(cf_meta.levels.size()):
+            level = cython.address(cf_meta.levels[i])
+            table_files = []
+            for j in range(level.files.size()):
+                table_files.append(describe_table_file(level.files[j]))
+            levels.append({
+                'level': level.level,
+                'size': level.size,
+                'files': table_files,
+            })
 
         return {
-            "size":metadata.size,
-            "file_count":metadata.file_count,
+            'name': string_to_bytes(cf_meta.name),
+            'size': cf_meta.size,
+            'file_count': cf_meta.file_count,
+            'levels': levels,
         }
 
     def compact_range(self, begin=None, end=None, ColumnFamilyHandle column_family=None, **py_options):

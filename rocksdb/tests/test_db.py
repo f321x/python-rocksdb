@@ -335,10 +335,13 @@ class TestDB(TestHelper):
 
         entry = meta[0]
         self.assertEqual(
-            {'name', 'level', 'size', 'smallestkey', 'largestkey',
-             'smallest_seqno', 'largest_seqno'},
+            {'name', 'column_family_name', 'level', 'size', 'smallestkey',
+             'largestkey', 'smallest_seqno', 'largest_seqno',
+             'being_compacted'},
             set(entry.keys()))
         self.assertIsInstance(entry['name'], str)
+        self.assertEqual(b'default', entry['column_family_name'])
+        self.assertIs(False, entry['being_compacted'])
         self.assertIsInstance(entry['level'], int)
         self.assertIsInstance(entry['size'], int)
         self.assertGreater(entry['size'], 0)
@@ -354,11 +357,37 @@ class TestDB(TestHelper):
         self.db.compact_range()
 
         meta = self.db.get_column_family_meta_data()
-        self.assertEqual({'size', 'file_count'}, set(meta.keys()))
+        self.assertEqual(
+            {'name', 'size', 'file_count', 'levels'}, set(meta.keys()))
+        self.assertEqual(b'default', meta['name'])
         self.assertIsInstance(meta['size'], int)
         self.assertGreater(meta['size'], 0)
         self.assertIsInstance(meta['file_count'], int)
         self.assertGreaterEqual(meta['file_count'], 1)
+
+    def test_column_family_meta_data_lists_the_files_of_every_level(self):
+        for x in range(10000):
+            x = int_to_bytes(x)
+            self.db.put(x, x)
+        self.db.compact_range()
+
+        meta = self.db.get_column_family_meta_data()
+        levels = meta['levels']
+        self.assertEqual(
+            list(range(self.db.options.num_levels)),
+            [level['level'] for level in levels])
+        for level in levels:
+            self.assertEqual({'level', 'size', 'files'}, set(level.keys()))
+            self.assertEqual(
+                level['size'], sum(f['size'] for f in level['files']))
+        self.assertEqual(meta['size'], sum(level['size'] for level in levels))
+        self.assertEqual(
+            meta['file_count'], sum(len(level['files']) for level in levels))
+
+        # The same files, described the same way, as in the list of all files.
+        listed = [dict(f, level=level['level'], column_family_name=meta['name'])
+                  for level in levels for f in level['files']]
+        self.assertEqual(self.db.get_live_files_metadata(), listed)
 
     # --- negative / error paths -------------------------------------------
 
@@ -1612,9 +1641,18 @@ class TestDBColumnFamilies(TestHelper):
         self.db.compact_range(column_family=self.cf_a)
 
         meta = self.db.get_column_family_meta_data(self.cf_a)
-        self.assertEqual({'size', 'file_count'}, set(meta.keys()))
+        self.assertEqual(
+            {'name', 'size', 'file_count', 'levels'}, set(meta.keys()))
+        self.assertEqual(b'A', meta['name'])
         self.assertIsInstance(meta['size'], int)
         self.assertGreater(meta['size'], 0)
         self.assertIsInstance(meta['file_count'], int)
         self.assertGreaterEqual(meta['file_count'], 1)
+
+        # Every file belongs to that column family, and the others have none.
+        files = self.db.get_live_files_metadata()
+        self.assertEqual(meta['file_count'], len(files))
+        self.assertEqual({b'A'}, {f['column_family_name'] for f in files})
+        self.assertEqual(
+            0, self.db.get_column_family_meta_data(self.cf_b)['file_count'])
 

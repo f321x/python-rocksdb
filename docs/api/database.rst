@@ -242,12 +242,15 @@ Database object
 
     .. py:method:: get_live_files_metadata()
 
-        Returns a list of all table files.
+        Returns a list of all table files, of all column families.
 
         It returns a list of dict's were each dict has the following keys.
 
         ``name``
-            Name of the file
+            Name of the file, with a leading slash: ``'/000012.sst'``
+
+        ``column_family_name``
+            Name of the column family the file belongs to, as ``bytes``
 
         ``level``
             Level at which this file resides
@@ -266,6 +269,35 @@ Database object
 
         ``largest_seqno``
             largest seqno in file
+
+        ``being_compacted``
+            ``True`` while a compaction is reading the file, after which it
+            is gone
+
+    .. py:method:: get_column_family_meta_data(column_family=None)
+
+        Describes the table files of one column family, level by level.
+
+        :param column_family: The column family. The default one if ``None``.
+        :type column_family: :py:class:`rocksdb.ColumnFamilyHandle`
+
+        It returns a dict with the following keys.
+
+        ``name``
+            Name of the column family, as ``bytes``
+
+        ``size``
+            Size of all its table files in bytes
+
+        ``file_count``
+            Number of its table files
+
+        ``levels``
+            A list with one dict for every level, the first one for level 0,
+            each with the keys ``level``, ``size`` (of the files in this
+            level, in bytes) and ``files``. ``files`` is a list of dict's as
+            :py:meth:`get_live_files_metadata` returns them, without ``level``
+            and ``column_family_name``.
 
     .. py:method:: compact_range(begin=None, end=None, ** options)
 
@@ -316,7 +348,7 @@ Database object
 
             ``force``
                 Always compact bottommost level
-        
+
     .. py:attribute:: options
 
         Returns the associated :py:class:`rocksdb.Options` instance.
