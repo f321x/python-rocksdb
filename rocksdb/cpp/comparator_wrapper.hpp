@@ -1,34 +1,12 @@
 #include "rocksdb/comparator.h"
 #include "rocksdb/env.h"
 #include <stdexcept>
+#include "python_callback.hpp"
 
 using std::string;
 using rocksdb::Comparator;
 using rocksdb::Slice;
 using rocksdb::Logger;
-
-// Shared helper: release a borrowed Python callback context held by a
-// trampoline wrapper. The wrappers Py_INCREF their context in the constructor
-// so the Python object cannot be torn down while RocksDB might still invoke the
-// callback (out-of-order interpreter finalization, or a background subcompaction
-// holding the only reference). The matching decref must hold a thread-state, so
-// we ensure the GIL; we skip it during interpreter finalization, where
-// re-attaching a thread-state is unsafe and a leaked ref is harmless.
-#ifndef PYROCKS_DECREF_CONTEXT_DEFINED
-#define PYROCKS_DECREF_CONTEXT_DEFINED
-#include <Python.h>
-static inline void pyrocks_decref_context(void* ctx) {
-    if (ctx == nullptr) return;
-#if PY_VERSION_HEX >= 0x030D0000
-    if (Py_IsFinalizing()) return;
-#else
-    if (_Py_IsFinalizing()) return;
-#endif
-    PyGILState_STATE gstate = PyGILState_Ensure();
-    Py_DECREF((PyObject*)ctx);
-    PyGILState_Release(gstate);
-}
-#endif
 
 namespace py_rocks {
     class ComparatorWrapper: public Comparator {
@@ -63,6 +41,7 @@ namespace py_rocks {
             ComparatorWrapper& operator=(const ComparatorWrapper&) = delete;
 
             int Compare(const Slice& a, const Slice& b) const override {
+                CallbackScope scope;
                 string error_msg;
                 int val;
 

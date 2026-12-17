@@ -67,6 +67,8 @@ from .errors import RocksIOError
 from .errors import MergeInProgress
 from .errors import Incomplete
 
+import atexit
+import collections
 import warnings
 import weakref
 import threading
@@ -75,6 +77,10 @@ ctypedef const filter_policy.FilterPolicy ConstFilterPolicy
 
 cdef extern from "cpp/utils.hpp" namespace "py_rocks":
     cdef const Slice* vector_data(vector[Slice]&)
+
+cdef extern from "cpp/python_callback.hpp" namespace "py_rocks":
+    # Whether this thread is running Python code that RocksDB called.
+    cdef cpp_bool in_rocksdb_callback "py_rocks::CallbackScope::active"() nogil
 
 # Note: since Python 3.7 the GIL is always initialized at interpreter startup,
 # so the old PyEval_InitThreads() call (deprecated in 3.9, removed in 3.14) is
@@ -2023,20 +2029,58 @@ cdef class WriteBatchIterator(object):
 # mutex too.
 #
 # Garbage collection: a DB that nobody closed is closed when it is collected,
-# and an iterator or a snapshot gives back what it holds in RocksDB. Two things
-# make that work whatever the collector does:
+# and an iterator or a snapshot gives back what it holds in RocksDB. Three
+# things make that work whatever the collector does:
 #
 # * The DB keeps track of the RocksDB iterators and snapshots it has handed
 #   out, not of the Python objects that wrap them. close() can therefore
 #   release them without those objects, in whichever order the collector
 #   finalizes a DB and its iterators; a wrapper that is finalized after its DB
 #   was closed finds nothing left to release.
-# * The teardown runs in __del__. The cycle collector clears the objects of a
-#   reference cycle before it deallocates them, so in __dealloc__ what the
-#   teardown needs (the DB's column family lists, an iterator's reference to
-#   its DB) can be gone already; __del__ runs before anything is cleared.
-#   __dealloc__ repeats the teardown, which is idempotent, as the last resort
-#   for an object whose __del__ did not get to do it.
+# * A finalizer that runs inside a callback from RocksDB is postponed. The
+#   collector can start anywhere: also while RocksDB calls a Python comparator
+#   with its DB mutex held, or a merge operator on the thread that does the
+#   DB's background work. Deleting an iterator or releasing a snapshot there
+#   waits for that same mutex, and closing the DB waits for that very thread.
+#   So finalize() keeps such a teardown, and the next call that creates a DB,
+#   an iterator or a snapshot or that closes a DB runs it; the exit of the
+#   interpreter does at the latest.
+# * The teardown runs in __del__, and nowhere else. Python calls __del__ once,
+#   before the object goes away for whichever reason, and before the cycle
+#   collector clears what the teardown needs (the DB's column family lists, an
+#   iterator's reference to its DB). __dealloc__ is no place for it: it runs
+#   after that clearing, and wherever the last reference to a finalized object
+#   happens to go away. That can be inside a callback again, where taking the
+#   lifecycle lock of a DB deadlocks just like calling into RocksDB does:
+#   another thread may hold that lock while it waits for the DB mutex.
+cdef object postponed_finalizers = collections.deque()
+
+cdef finalize(teardown):
+    # Run the teardown of an object that is being garbage collected: now, or
+    # later if RocksDB is in the middle of calling Python on this thread.
+    if in_rocksdb_callback():
+        postponed_finalizers.append(teardown)
+    else:
+        teardown()
+
+cdef void run_postponed_finalizers() noexcept:
+    # noexcept: a finalizer has nobody to raise to. Cython reports an
+    # exception through sys.unraisablehook, like Python does for __del__.
+    if in_rocksdb_callback():
+        return
+    while True:
+        try:
+            teardown = postponed_finalizers.popleft()
+        except IndexError:
+            return
+        teardown()
+
+# The last occasion. Once the interpreter is finalizing, RocksDB's threads can
+# no longer call into Python: from Python 3.14 on such a thread is stopped for
+# good, and the process, which waits for RocksDB's threads when it exits, hangs
+# if a DB that is still open has a callback to make.
+atexit.register(lambda: run_postponed_finalizers())
+
 @cython.no_gc_clear
 cdef class DB(object):
     cdef Options opts
@@ -2070,8 +2114,9 @@ cdef class DB(object):
     # Snapshot/iterator of this same DB on this same thread, whose finalizer
     # re-enters the lock to release it — a non-reentrant lock would
     # self-deadlock there. close() additionally performs the *blocking* RocksDB
-    # drain (CancelAllBackgroundWork/Close) OUTSIDE the lock so a background
-    # thread's finalizer cannot deadlock against it either.
+    # drain (CancelAllBackgroundWork/Close) OUTSIDE the lock, so that a callback
+    # which a background thread is still running, and which uses this DB,
+    # cannot deadlock against it either.
     cdef object _lock
 
     def __cinit__(self, db_name, Options opts, dict column_families=None,
@@ -2081,6 +2126,7 @@ cdef class DB(object):
         # First, so the lifecycle lock is always available even if a later
         # allocation here fails and the finalizer's close() runs.
         self._lock = threading.RLock()
+        run_postponed_finalizers()
         self.wrapped_db = NULL
         self.opts = None
         self.cf_handles = []
@@ -2288,6 +2334,7 @@ cdef class DB(object):
         cdef cpp_bool c_safe = safe
         cdef Status st
         cdef db.DB* wrapped
+        run_postponed_finalizers()
         # Phase 1, under the lock: release children and detach all Python-side
         # state, then NULL wrapped_db. This is the part that must be serialized
         # against a concurrent close() / GC finalizer / snapshot release. The
@@ -2321,27 +2368,20 @@ cdef class DB(object):
             # touches `wrapped` while we drain and close it below.
             self.wrapped_db = NULL
         # Phase 2, WITHOUT the lock: the blocking RocksDB calls. Holding the lock
-        # here would deadlock against a background compaction/flush thread that,
-        # mid user-callback, GC-finalizes a Snapshot of this DB and blocks trying
-        # to take the lock we would still be holding while waiting for that very
-        # thread to drain.
+        # here would deadlock against a background compaction/flush thread whose
+        # user callback uses this DB and blocks trying to take the lock we would
+        # still be holding while waiting for that very thread to drain.
         with nogil:
             db.CancelAllBackgroundWork(wrapped, c_safe)
             st = wrapped.Close()
         check_status(st)
 
     def __del__(self):
-        # close() may raise (e.g. check_status), and a finalizer has nobody to
-        # raise to.
-        try:
-            self.close()
-        except Exception:
-            pass
+        finalize(self._close_quietly)
 
-    def __dealloc__(self):
-        if type(self) != DB:
-            self.wrapped_db = NULL
-            return
+    def _close_quietly(self):
+        # The finalizer. close() may raise (e.g. check_status), and a finalizer
+        # has nobody to raise to.
         try:
             self.close()
         except Exception:
@@ -3011,6 +3051,7 @@ cdef class TransactionDB(DB):
         cdef cpp_bool c_safe = safe
         cdef Status st
         cdef db.DB* wrapped
+        run_postponed_finalizers()
         # Same two-phase discipline as DB.close() (see there): serialize the
         # bookkeeping + child release under the lock and NULL wrapped_db, then
         # run the blocking drain/Close outside the lock.
@@ -3040,12 +3081,6 @@ cdef class TransactionDB(DB):
             st = (<transaction_db.TransactionDB *>(wrapped)).Close()
         check_status(st)
 
-    def __dealloc__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
-
 @cython.no_gc_clear
 @cython.internal
 cdef class Snapshot(object):
@@ -3057,16 +3092,14 @@ cdef class Snapshot(object):
         cdef const snapshot.Snapshot* ptr
         self.db = db
         self.ptr = NULL
+        run_postponed_finalizers()
         with nogil:
             ptr = db.wrapped_db.GetSnapshot()
         db.track_snapshot(ptr)
         self.ptr = ptr
 
     def __del__(self):
-        self._release()
-
-    def __dealloc__(self):
-        self._release()
+        finalize(self._release)
 
     def _release(self):
         # The finalizer: runs on whichever thread collects the snapshot.
@@ -3092,6 +3125,7 @@ cdef class BaseIterator(object):
         self.db = db
         self.ptr = NULL
         self.handle = handle
+        run_postponed_finalizers()
 
     cdef adopt(self, iterator.Iterator* ptr):
         # Take charge of a new RocksDB iterator of self.db.
@@ -3099,10 +3133,7 @@ cdef class BaseIterator(object):
         self.ptr = ptr
 
     def __del__(self):
-        self._release()
-
-    def __dealloc__(self):
-        self._release()
+        finalize(self._release)
 
     def _release(self):
         # The finalizer: runs on whichever thread collects the iterator.

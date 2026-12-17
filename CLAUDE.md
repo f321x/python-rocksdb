@@ -143,6 +143,16 @@ Three layers cooperate:
   the comment above `cdef class DB` in `_rocksdb.pyx`; the `HangingScenarioTest`
   cases in `rocksdb/tests/test_db.py` reproduce the hangs.
 
+- **Finalizers must cope with whatever the garbage collector does.** It clears
+  the objects of a reference cycle before deallocating them, finalizes a DB and
+  its iterators in any order, and can run inside a callback from RocksDB. So a
+  class that holds something of a DB in RocksDB tears down in `__del__` through
+  `finalize()` (which postpones it inside a callback) and never in
+  `__dealloc__`, and the DB itself keeps track of the RocksDB objects it handed
+  out. A new shim method that calls into Python opens a `CallbackScope`
+  (`cpp/python_callback.hpp`). See "Garbage collection" above `cdef class DB`;
+  the `TestGarbageCollection*` cases in `rocksdb/tests/test_db.py` cover it.
+
 - **`rocksdb-ng` ships the same top-level `rocksdb` import package** as the
   upstream `rocksdb` distribution, so the two cannot be co-installed. Reflect
   this in any install docs.

@@ -1,4 +1,5 @@
 #include "rocksdb/merge_operator.h"
+#include "python_callback.hpp"
 
 using std::string;
 using std::deque;
@@ -6,24 +7,6 @@ using rocksdb::Slice;
 using rocksdb::Logger;
 using rocksdb::MergeOperator;
 using rocksdb::AssociativeMergeOperator;
-
-// See comparator_wrapper.hpp for the rationale; the guard makes this a no-op
-// when that header is also compiled into the same translation unit.
-#ifndef PYROCKS_DECREF_CONTEXT_DEFINED
-#define PYROCKS_DECREF_CONTEXT_DEFINED
-#include <Python.h>
-static inline void pyrocks_decref_context(void* ctx) {
-    if (ctx == nullptr) return;
-#if PY_VERSION_HEX >= 0x030D0000
-    if (Py_IsFinalizing()) return;
-#else
-    if (_Py_IsFinalizing()) return;
-#endif
-    PyGILState_STATE gstate = PyGILState_Ensure();
-    Py_DECREF((PyObject*)ctx);
-    PyGILState_Release(gstate);
-}
-#endif
 
 namespace py_rocks {
     class AssociativeMergeOperatorWrapper: public AssociativeMergeOperator {
@@ -63,6 +46,7 @@ namespace py_rocks {
                 std::string* new_value,
                 Logger* logger) const override
             {
+                CallbackScope scope;
                 return this->merge_callback(
                     this->merge_context,
                     key,
@@ -134,6 +118,7 @@ namespace py_rocks {
                 string* new_value,
                 Logger* logger) const override
             {
+                CallbackScope scope;
                 return this->full_merge_callback(
                     this->full_merge_context,
                     key,
@@ -150,6 +135,7 @@ namespace py_rocks {
                 string* new_value,
                 Logger* logger) const override
             {
+                CallbackScope scope;
                 return this->partial_merge_callback(
                     this->partial_merge_context,
                     key,

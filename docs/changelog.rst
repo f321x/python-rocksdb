@@ -28,6 +28,12 @@ RocksDB 8.x–11.x and CPython 3.11–3.15.
     collection at the same moment, and happened far more often with recent
     RocksDB 11 releases, which lock that mutex whenever an iterator is
     destroyed.
+  * A DB, iterator or snapshot that Python's garbage collector happened to
+    free inside one of these callbacks was given back to RocksDB right there,
+    on the thread that held the DB mutex or was doing the DB's background
+    work, which then waited for itself. Such a release is now postponed; the
+    next call that creates a DB, an iterator or a snapshot or that closes a DB
+    carries it out, and the exit of the interpreter does at the latest.
 
   The GIL is now released around every RocksDB call that can wait. For the
   same reason :py:func:`rocksdb.repair_db` and opening a

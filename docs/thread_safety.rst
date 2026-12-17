@@ -73,6 +73,12 @@ background threads (for example, parallel subcompactions), and the binding does
 not serialize them — doing so would throw away the parallelism free threading
 exists to provide. Keep them stateless, or guard any shared state yourself.
 
+Python's garbage collector can start at any moment, also while one of these
+callbacks runs. A DB, iterator or snapshot that it frees there is not given
+back to RocksDB on the spot, because RocksDB may be holding the very lock that
+this needs. It is released by the next call that creates a DB, an iterator or a
+snapshot, or that closes a DB, and at the latest when the interpreter exits.
+
 Using a free-threaded build
 ---------------------------
 

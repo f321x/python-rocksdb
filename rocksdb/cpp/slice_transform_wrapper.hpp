@@ -2,29 +2,12 @@
 #include "rocksdb/slice_transform.h"
 #include "rocksdb/env.h"
 #include <stdexcept>
+#include "python_callback.hpp"
 
 using std::string;
 using rocksdb::SliceTransform;
 using rocksdb::Slice;
 using rocksdb::Logger;
-
-// See comparator_wrapper.hpp for the rationale; the guard makes this a no-op
-// when that header is also compiled into the same translation unit.
-#ifndef PYROCKS_DECREF_CONTEXT_DEFINED
-#define PYROCKS_DECREF_CONTEXT_DEFINED
-#include <Python.h>
-static inline void pyrocks_decref_context(void* ctx) {
-    if (ctx == nullptr) return;
-#if PY_VERSION_HEX >= 0x030D0000
-    if (Py_IsFinalizing()) return;
-#else
-    if (_Py_IsFinalizing()) return;
-#endif
-    PyGILState_STATE gstate = PyGILState_Ensure();
-    Py_DECREF((PyObject*)ctx);
-    PyGILState_Release(gstate);
-}
-#endif
 
 namespace py_rocks {
     class SliceTransformWrapper: public SliceTransform {
@@ -67,6 +50,7 @@ namespace py_rocks {
             }
 
             Slice Transform(const Slice& src) const override {
+                CallbackScope scope;
                 string error_msg;
                 Slice val;
 
@@ -83,6 +67,7 @@ namespace py_rocks {
             }
 
             bool InDomain(const Slice& src) const override {
+                CallbackScope scope;
                 string error_msg;
                 bool val;
 

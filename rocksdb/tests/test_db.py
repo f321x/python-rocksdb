@@ -915,6 +915,222 @@ class TestGarbageCollection(TestHelper):
         self.assert_closed()
 
 
+class ActsInsideCall(rocksdb.interfaces.Comparator):
+    """Bytewise order. One of its calls runs `action` first: the next call on
+    the thread that created the comparator, or the next one from another
+    thread, which is where RocksDB's own threads call it. The latter waits for
+    `proceed` before it acts.
+    """
+
+    WAIT = 30  # seconds
+
+    def __init__(self, action):
+        self.action = action
+        self.python_thread = threading.get_ident()
+        self.act_on_other_thread = None  # not asked to act
+        self.entered = threading.Event()
+        self.proceed = threading.Event()
+        self.acted = threading.Event()
+
+    def act_in_next_call(self, on_other_thread):
+        self.act_on_other_thread = on_other_thread
+
+    def compare(self, a, b):
+        on_other_thread = threading.get_ident() != self.python_thread
+        if self.act_on_other_thread is on_other_thread:
+            self.act_on_other_thread = None
+            self.entered.set()
+            if on_other_thread:
+                self.proceed.wait(self.WAIT)
+            self.action()
+            self.acted.set()
+        return (a > b) - (a < b)
+
+    def name(self):
+        return b'ActsInsideCall'
+
+
+def open_with_two_files_to_compact(db_path, comparator):
+    """Open a DB with two files in level 0. compact_range() then picks the
+    files to compact on the calling thread, with the DB mutex held, and has to
+    compare their keys for that."""
+    def open_db():
+        return rocksdb.DB(db_path, rocksdb.Options(
+            create_if_missing=True, comparator=comparator))
+
+    db = open_db()
+    for round_ in range(2):
+        for x in range(100, 110):
+            db.put(int_to_bytes(x), int_to_bytes(round_))
+        db.close()
+        db = open_db()
+    return db
+
+
+def collect_while_picking_compaction(db_path, kind):
+    """Have the cycle collector free a snapshot or an iterator of a DB inside
+    a comparator call that RocksDB makes with the mutex of that DB held."""
+    comparator = ActsInsideCall(gc.collect)
+    db = open_with_two_files_to_compact(db_path, comparator)
+    # Something to flush before compacting. The flush replaces the version an
+    # iterator reads from, and up to RocksDB 11.0 destroying an iterator takes
+    # the DB mutex only if its version is no longer current.
+    db.put(b'105', b'2')
+
+    # What RocksDB reports to be holding while there is such an object.
+    if kind == 'snapshot':
+        create, held, nothing = db.snapshot, b'rocksdb.num-snapshots', b'0'
+    else:
+        # An iterator keeps the version it reads from alive.
+        create, held, nothing = db.iterkeys, b'rocksdb.num-live-versions', b'1'
+
+    gc.disable()
+    lose_in_cycle(create())
+    comparator.act_in_next_call(on_other_thread=False)
+    db.compact_range()
+    assert comparator.acted.is_set()
+
+    # Its finalizer was postponed. Creating the next one runs it.
+    create()
+    assert db.get_property(held) == nothing
+
+    assert db.get(b'105') == b'2'
+    db.close()
+
+
+def abandon_db_while_flushing(db_path, comparator):
+    """Leave an open DB to the cycle collector, and have its comparator act
+    inside a call on the RocksDB thread that flushes this DB's memtable."""
+    db = rocksdb.DB(db_path, rocksdb.Options(
+        create_if_missing=True,
+        comparator=comparator,
+        write_buffer_size=64 * 1024))
+
+    gc.disable()
+    comparator.act_in_next_call(on_other_thread=True)
+    for x in range(100):  # more than the memtable holds: RocksDB flushes it
+        db.put(int_to_bytes(1000 + x), b'v' * 1024)
+    assert comparator.entered.wait(comparator.WAIT)
+    lose_in_cycle(db)
+    del db
+    comparator.proceed.set()
+
+
+def collect_db_while_flushing(db_path):
+    """Have the cycle collector free an open DB on the RocksDB thread that
+    does this DB's background work."""
+    comparator = ActsInsideCall(gc.collect)
+    abandon_db_while_flushing(db_path, comparator)
+    assert comparator.acted.wait(comparator.WAIT)
+
+    # Its finalizer was postponed. Opening the next DB runs it, and so closes
+    # the first one: RocksDB refuses to open a path that an open DB has locked.
+    db = rocksdb.DB(db_path, rocksdb.Options(
+        comparator=ActsInsideCall(gc.collect)))
+    assert db.get(b'1000') == b'v' * 1024
+    db.close()
+
+
+def collect_db_while_flushing_and_exit(db_path):
+    """Like collect_db_while_flushing(), but nothing runs the postponed
+    finalizer before the interpreter exits, and that happens while RocksDB is
+    still inside the comparator call.
+
+    From Python 3.14 on, a thread that needs the interpreter after it has
+    begun to exit is stopped for good, and RocksDB waits for its threads when
+    the process exits: a DB that is still open then keeps it from exiting.
+    """
+    collected = threading.Event()
+
+    def collect_and_linger():
+        gc.collect()
+        collected.set()
+        time.sleep(1)  # the interpreter begins to exit meanwhile
+
+    abandon_db_while_flushing(db_path, ActsInsideCall(collect_and_linger))
+    assert collected.wait(ActsInsideCall.WAIT)
+
+
+def deallocate_finalized_snapshot_in_callback(db_path):
+    """Drop the last reference to a snapshot inside a comparator call that
+    RocksDB makes with the DB mutex held, while another thread holds the
+    lifecycle lock of the DB and waits for that mutex. The finalizer of the
+    snapshot has run before, so this deallocates it on the spot.
+
+    A free-threaded interpreter gets there by itself: the collector runs
+    inside the call and postpones the finalizer, another thread runs it and
+    drops the last reference, and the object returns to the thread that owns
+    that reference to be deallocated. Here an object that resurrects the
+    snapshot sets the same thing up on every build.
+    """
+    kept = []
+
+    class Resurrects:
+        def __init__(self, obj):
+            self.obj = obj
+            self.me = self  # leaves it to the cycle collector
+
+        def __del__(self):
+            kept.append(self.obj)
+
+    def drop_snapshot():
+        time.sleep(1)  # by now the other thread waits for the DB mutex
+        kept.clear()
+
+    comparator = ActsInsideCall(drop_snapshot)
+    db = open_with_two_files_to_compact(db_path, comparator)
+    Resurrects(db.snapshot())
+    gc.collect()
+    assert len(kept) == 1  # finalized, and still alive
+
+    def create_column_family():
+        assert comparator.entered.wait(comparator.WAIT)
+        # Takes the lifecycle lock, then waits for the DB mutex.
+        db.create_column_family(b'more', rocksdb.ColumnFamilyOptions())
+
+    other_thread = threading.Thread(target=create_column_family)
+    other_thread.start()
+    comparator.act_in_next_call(on_other_thread=False)
+    db.compact_range()
+    other_thread.join()
+
+    assert not kept
+    assert len(db.column_families) == 2
+    db.close()
+
+
+class TestGarbageCollectionInsideCallback(HangingScenarioTest):
+    """The cycle collector can run anywhere, also inside a callback that
+    RocksDB makes while it holds its DB mutex or on the thread that does the
+    background work. What it frees there cannot be given back to RocksDB on
+    the spot: that needs the same mutex, or waits for that very thread.
+    """
+
+    def test_snapshot(self):
+        self.assert_completes(
+            collect_while_picking_compaction,
+            os.path.join(self.db_loc, 'test'), 'snapshot')
+
+    def test_iterator(self):
+        self.assert_completes(
+            collect_while_picking_compaction,
+            os.path.join(self.db_loc, 'test'), 'iterator')
+
+    def test_db(self):
+        self.assert_completes(
+            collect_db_while_flushing, os.path.join(self.db_loc, 'test'))
+
+    def test_db_before_interpreter_exit(self):
+        self.assert_completes(
+            collect_db_while_flushing_and_exit,
+            os.path.join(self.db_loc, 'test'))
+
+    def test_deallocation_after_the_finalizer(self):
+        self.assert_completes(
+            deallocate_finalized_snapshot_in_callback,
+            os.path.join(self.db_loc, 'test'))
+
+
 class TestDBColumnFamilies(TestHelper):
     def setUp(self):
         TestHelper.setUp(self)
