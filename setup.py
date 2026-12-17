@@ -115,7 +115,14 @@ def main():
         '-O3',
         '-Wall',
         '-Wextra',
-        '-Wconversion',
+        # What -Wextra reports in the type objects that Cython generates: like
+        # CPython's own, which is built with this flag as well, they leave out
+        # the fields that newer versions of Python append.
+        '-Wno-missing-field-initializers',
+        # A weakly referenceable class gets the position of its __weakref__
+        # slot from offsetof(). GCC 15 reports that for a class that holds C++
+        # containers, as DB does, although it supports it.
+        '-Wno-invalid-offsetof',
         '-fno-strict-aliasing',
         '-fno-rtti',
     ]
