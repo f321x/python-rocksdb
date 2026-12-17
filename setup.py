@@ -4,6 +4,7 @@ import os
 import platform
 import re
 import sys
+import sysconfig
 
 import pkgconfig
 from Cython.Build import cythonize
@@ -115,6 +116,10 @@ def main():
         '-O3',
         '-Wall',
         '-Wextra',
+        # A number that is converted to a narrower type and may lose its value:
+        # the mistake to expect in a binding, where the types of the C++ API
+        # are copied into the .pxd files by hand.
+        '-Wconversion',
         # What -Wextra reports in the type objects that Cython generates: like
         # CPython's own, which is built with this flag as well, they leave out
         # the fields that newer versions of Python append.
@@ -126,6 +131,22 @@ def main():
         '-fno-strict-aliasing',
         '-fno-rtti',
     ]
+
+    # The warnings are meant for the code of the binding, and CPython's headers
+    # are not written against all of them: -Wconversion reports three places in
+    # those of 3.13. setuptools passes their directories with -I; named with
+    # -isystem as well, they hold system headers to the compiler, in which it
+    # reports nothing.
+    #
+    # RocksDB's directory is left as it is. In /usr/include or
+    # /usr/local/include its headers are system headers already, and naming
+    # such a directory with -isystem moves it in front of the C++ standard
+    # library's, whose headers then no longer find those of the C library.
+    python_include_dirs = dict.fromkeys(
+        sysconfig.get_path(name) for name in ('include', 'platinclude')
+    )
+    for include_dir in python_include_dirs:
+        extra_compile_args += ['-isystem', include_dir]
 
     if platform.system() == 'Darwin':
         extra_compile_args += ['-mmacosx-version-min=10.13', '-stdlib=libc++']
